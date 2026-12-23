@@ -72,42 +72,61 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-primary-hover: var(--primary-hover);
+  --color-coral: var(--coral);
+  --color-sunset: var(--sunset);
+  --color-tangerine: var(--tangerine);
+  --color-success: var(--success);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --shadow-soft: var(--shadow-soft);
+  --shadow-lift: var(--shadow-lift);
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
+  /* BgBae AI brand palette (exact brand hex values, expressed in oklch) */
+  --radius: 0.875rem;
+  --coral: oklch(0.6342 0.1808 23.82); /* #E35252 */
+  --coral-vibrant: oklch(0.6627 0.1787 30.85); /* #EC5F4A */
+  --sunset: oklch(0.7240 0.1665 38.29); /* #FB7B52 */
+  --tangerine: oklch(0.7796 0.1524 61.26); /* #FC9E42 */
+  --background: oklch(0.9881 0.0067 53.45); /* #FFFAF7 */
+  --foreground: oklch(0.2606 0.0060 17.55); /* #272323 */
+  --card: oklch(1.0000 0.0000 89.88);
+  --card-foreground: oklch(0.2606 0.0060 17.55);
   --popover: var(--card);
   --popover-foreground: var(--card-foreground);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 265.755);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 265.755);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
+  --primary: var(--coral);
+  --primary-hover: var(--coral-vibrant);
+  --primary-foreground: oklch(1.0000 0.0000 89.88);
+  --secondary: oklch(0.9648 0.0195 50.16); /* #FFF0E8 */
+  --secondary-foreground: oklch(0.2606 0.0060 17.55);
+  --muted: oklch(0.9700 0.0156 42.39); /* #FFF2ED */
+  --muted-foreground: oklch(0.5033 0.0132 45.58); /* #6B625E */
+  --accent: oklch(0.9700 0.0156 42.39);
+  --accent-foreground: oklch(0.2606 0.0060 17.55);
+  --destructive: oklch(0.55 0.22 27);
+  --destructive-foreground: oklch(1.0000 0.0000 89.88);
+  --success: oklch(0.6 0.13 155);
+  --border: oklch(0.9036 0.0299 38.55); /* #F2D9D1 */
+  --input: oklch(0.9036 0.0299 38.55);
+  --ring: var(--coral);
+  --chart-1: var(--coral);
+  --chart-2: var(--sunset);
+  --chart-3: var(--tangerine);
+  --chart-4: var(--coral-vibrant);
+  --chart-5: oklch(0.5033 0.0132 45.58);
+  --sidebar: oklch(0.9881 0.0067 53.45);
+  --sidebar-foreground: oklch(0.2606 0.0060 17.55);
+  --sidebar-primary: var(--coral);
+  --sidebar-primary-foreground: oklch(1.0000 0.0000 89.88);
+  --sidebar-accent: oklch(0.9700 0.0156 42.39);
+  --sidebar-accent-foreground: oklch(0.2606 0.0060 17.55);
+  --sidebar-border: oklch(0.9036 0.0299 38.55);
+  --sidebar-ring: var(--coral);
+  --gradient-brand: linear-gradient(135deg, var(--coral) 0%, var(--coral-vibrant) 35%, var(--sunset) 70%, var(--tangerine) 100%);
+  --shadow-soft: 0 1px 2px color-mix(in oklab, var(--coral) 6%, transparent), 0 8px 24px -12px color-mix(in oklab, var(--coral) 18%, transparent);
+  --shadow-lift: 0 2px 4px color-mix(in oklab, var(--coral) 6%, transparent), 0 24px 48px -20px color-mix(in oklab, var(--coral) 28%, transparent);
 }
 
 .dark {
@@ -154,5 +173,59 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+  }
+}
+
+@utility bg-brand-gradient {
+  background-image: var(--gradient-brand);
+}
+
+@utility text-brand-gradient {
+  background-image: var(--gradient-brand);
+  background-clip: text;
+  color: transparent;
+}
+
+/* Transparency checkerboard shown behind cut-out images */
+@utility checkerboard {
+  background-color: var(--card);
+  background-image:
+    linear-gradient(45deg, var(--border) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--border) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--border) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--border) 75%);
+  background-size: 20px 20px;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+}
+
+@keyframes bgbae-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@utility animate-sweep {
+  animation: bgbae-sweep 1.6s ease-in-out infinite;
 }
