@@ -124,6 +124,112 @@ export function sanitizeDownloadFilename(originalName: string): string {
   return `${safe || "bgbae-image"}-no-bg.png`;
 }
 
+export type CompositeOutputFormat = "png" | "jpeg";
+
+export interface CompositeTransform {
+  /** Proportional fit scale relative to background canvas (0.2 to 1.8). */
+  scale: number;
+  /** Horizontal offset as percentage of canvas width (-100 to 100). */
+  offsetX: number;
+  /** Vertical offset as percentage of canvas height (-100 to 100). */
+  offsetY: number;
+  /** Rotation in degrees (-180 to 180). */
+  rotation: number;
+  /** Soft drop shadow intensity (0 to 100). */
+  shadowIntensity: number;
+}
+
+export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
+  scale: 0.78,
+  offsetX: 0,
+  offsetY: 0,
+  rotation: 0,
+  shadowIntensity: 28,
+};
+
+function clampNumber(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+export function clampCompositeTransform(
+  partial: Partial<CompositeTransform>,
+): CompositeTransform {
+  return {
+    scale: clampNumber(
+      partial.scale ?? DEFAULT_COMPOSITE_TRANSFORM.scale,
+      0.2,
+      1.8,
+      DEFAULT_COMPOSITE_TRANSFORM.scale,
+    ),
+    offsetX: clampNumber(
+      partial.offsetX ?? DEFAULT_COMPOSITE_TRANSFORM.offsetX,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.offsetX,
+    ),
+    offsetY: clampNumber(
+      partial.offsetY ?? DEFAULT_COMPOSITE_TRANSFORM.offsetY,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.offsetY,
+    ),
+    rotation: clampNumber(
+      partial.rotation ?? DEFAULT_COMPOSITE_TRANSFORM.rotation,
+      -180,
+      180,
+      DEFAULT_COMPOSITE_TRANSFORM.rotation,
+    ),
+    shadowIntensity: clampNumber(
+      partial.shadowIntensity ?? DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+      0,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+    ),
+  };
+}
+
+export function parseCompositeTransformFromFormData(formData: FormData): CompositeTransform {
+  const num = (key: string): number | undefined => {
+    const raw = formData.get(key);
+    if (typeof raw !== "string" || raw.trim() === "") return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+
+  return clampCompositeTransform({
+    scale: num("scale") ?? DEFAULT_COMPOSITE_TRANSFORM.scale,
+    offsetX: num("offsetX") ?? DEFAULT_COMPOSITE_TRANSFORM.offsetX,
+    offsetY: num("offsetY") ?? DEFAULT_COMPOSITE_TRANSFORM.offsetY,
+    rotation: num("rotation") ?? DEFAULT_COMPOSITE_TRANSFORM.rotation,
+    shadowIntensity: num("shadowIntensity") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+  });
+}
+
+export function sanitizeCompositeFilename(
+  subjectName: string,
+  format: CompositeOutputFormat,
+): string {
+  const base = subjectName.replace(/\.[^/.]+$/, "").trim();
+  const safe = base
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 64);
+  const ext = format === "jpeg" ? "jpg" : "png";
+  return `${safe || "bgbae-image"}-replaced.${ext}`;
+}
+
+export function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

@@ -1,0 +1,495 @@
+import { motion } from "framer-motion";
+import {
+  CheckCircle2,
+  Download,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { renderClientCompositeBlob } from "@/lib/client-composite";
+import {
+  DEFAULT_COMPOSITE_TRANSFORM,
+  formatBytes,
+  sanitizeCompositeFilename,
+  type CompositeOutputFormat,
+  type CompositeTransform,
+} from "@/lib/image-validation";
+import { BeforeAfterSlider } from "./BeforeAfterSlider";
+import { BGBAE_EASE, BGBAE_SPRING } from "./motion";
+
+type EditorViewMode = "composite" | "compare" | "subject" | "background";
+
+export interface ReplaceCompositeResult {
+  compositeDataUrl: string;
+  subjectPngDataUrl: string;
+  width: number;
+  height: number;
+  mimeType: string;
+  outputFormat: CompositeOutputFormat;
+  downloadName: string;
+  processingMs: number;
+  compositeMs: number;
+  provider: string;
+  compositingEngine: string;
+}
+
+interface ReplaceBackgroundEditorProps {
+  result: ReplaceCompositeResult;
+  originalSubjectUrl: string;
+  subjectFilename: string;
+  backgroundUrl: string;
+  onProcessAgain: () => void;
+  onResetAll: () => void;
+}
+
+export function ReplaceBackgroundEditor({
+  result,
+  originalSubjectUrl,
+  subjectFilename,
+  backgroundUrl,
+  onProcessAgain,
+  onResetAll,
+}: ReplaceBackgroundEditorProps) {
+  const [viewMode, setViewMode] = useState<EditorViewMode>("composite");
+  const [transform, setTransform] = useState<CompositeTransform>(DEFAULT_COMPOSITE_TRANSFORM);
+  const [outputFormat, setOutputFormat] = useState<CompositeOutputFormat>(result.outputFormat);
+  const [jpegQuality, setJpegQuality] = useState(92);
+
+  // Use the real Sharp-rendered image until user adjusts controls locally
+  const [hasLocalEdits, setHasLocalEdits] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [livePreviewUrl, setLivePreviewUrl] = useState<string>(result.compositeDataUrl);
+  const liveBlobRef = useRef<string | null>(null);
+
+  // Cleanup generated preview object URLs
+  useEffect(() => {
+    return () => {
+      if (liveBlobRef.current) URL.revokeObjectURL(liveBlobRef.current);
+    };
+  }, []);
+
+  // Re-render client-side preview instantly whenever user tweaks sliders (ZERO API calls!)
+  useEffect(() => {
+    if (!hasLocalEdits) {
+      setLivePreviewUrl(result.compositeDataUrl);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      renderClientCompositeBlob({
+        subjectSrc: result.subjectPngDataUrl,
+        backgroundSrc: backgroundUrl,
+        transform,
+        outputFormat,
+        jpegQuality,
+        maxDimension: 1800,
+      })
+        .then((rendered) => {
+          if (cancelled) return;
+          const nextUrl = URL.createObjectURL(rendered.blob);
+          if (liveBlobRef.current) URL.revokeObjectURL(liveBlobRef.current);
+          liveBlobRef.current = nextUrl;
+          setLivePreviewUrl(nextUrl);
+        })
+        .catch(() => {
+          // keep previous frame on transient error
+        });
+    }, 35);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    hasLocalEdits,
+    transform,
+    outputFormat,
+    jpegQuality,
+    result.compositeDataUrl,
+    result.subjectPngDataUrl,
+    backgroundUrl,
+  ]);
+
+  const updateTransform = (patch: Partial<CompositeTransform>) => {
+    setHasLocalEdits(true);
+    setTransform((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleResetAdjustments = () => {
+    setTransform(DEFAULT_COMPOSITE_TRANSFORM);
+    setOutputFormat(result.outputFormat);
+    setJpegQuality(92);
+    setHasLocalEdits(false);
+    setLivePreviewUrl(result.compositeDataUrl);
+    toast.info("Position and adjustments reset to Sharp default.");
+  };
+
+  const handleDownload = async () => {
+    setExporting(true);
+    try {
+      const targetName = sanitizeCompositeFilename(subjectFilename, outputFormat);
+
+      if (!hasLocalEdits && outputFormat === result.outputFormat) {
+        const a = document.createElement("a");
+        a.href = result.compositeDataUrl;
+        a.download = targetName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast.success(`Downloaded ${targetName}`);
+        return;
+      }
+
+      const rendered = await renderClientCompositeBlob({
+        subjectSrc: result.subjectPngDataUrl,
+        backgroundSrc: backgroundUrl,
+        transform,
+        outputFormat,
+        jpegQuality,
+        maxDimension: Math.min(4096, Math.max(result.width, result.height)),
+      });
+
+      const downloadUrl = URL.createObjectURL(rendered.blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = targetName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
+      toast.success(`Downloaded ${targetName} (${formatBytes(rendered.blob.size)})`);
+    } catch {
+      toast.error("Could not export the final image. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, clipPath: "inset(0% 100% 0% 0% round 24px)" }}
+      animate={{ opacity: 1, clipPath: "inset(0% 0% 0% 0% round 24px)" }}
+      transition={{ duration: 0.62, ease: BGBAE_EASE }}
+      className="space-y-5"
+    >
+      {/* Top view switcher */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-muted p-1">
+          {(
+            [
+              { id: "composite", label: "Final Composite" },
+              { id: "compare", label: "Before / After" },
+              { id: "subject", label: "Original Subject" },
+              { id: "background", label: "New Background" },
+            ] as const
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setViewMode(mode.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                viewMode === mode.id
+                  ? "bg-white text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-[11px] font-semibold text-foreground/80">
+          <Sparkles className="h-3 w-3 text-coral" />
+          Composited by Sharp · Live edits free
+        </span>
+      </div>
+
+      {/* Main Preview + Controls Grid */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Large preview canvas */}
+        <div className="lg:col-span-8 overflow-hidden rounded-2xl border border-border bg-white p-2.5">
+          {viewMode === "composite" && (
+            <div className="relative aspect-[4/3] max-h-[500px] w-full overflow-hidden rounded-xl checkerboard-subtle flex items-center justify-center">
+              <img
+                src={livePreviewUrl}
+                alt="Final image with replaced background"
+                className="h-full w-full object-contain"
+              />
+            </div>
+          )}
+
+          {viewMode === "compare" && (
+            <BeforeAfterSlider
+              beforeSrc={originalSubjectUrl}
+              afterSrc={livePreviewUrl}
+              beforeAlt="Original subject before background replacement"
+              afterAlt="Final composite with replaced background"
+              beforeLabel="Original Subject"
+              afterLabel="New Composite"
+              aspectClassName="aspect-[4/3] max-h-[500px] w-full"
+              backdropClassName="bg-white"
+            />
+          )}
+
+          {viewMode === "subject" && (
+            <div className="aspect-[4/3] max-h-[500px] w-full overflow-hidden rounded-xl bg-muted/40 flex items-center justify-center">
+              <img
+                src={originalSubjectUrl}
+                alt="Original subject image"
+                className="h-full w-full object-contain"
+              />
+            </div>
+          )}
+
+          {viewMode === "background" && (
+            <div className="aspect-[4/3] max-h-[500px] w-full overflow-hidden rounded-xl bg-muted/40 flex items-center justify-center">
+              <img
+                src={backgroundUrl}
+                alt="Uploaded new background"
+                className="h-full w-full object-contain"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Client-side Reposition & Export Panel (0 extra API calls!) */}
+        <aside className="lg:col-span-4 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-white p-5">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-foreground">
+                <SlidersHorizontal className="h-4 w-4 text-coral" />
+                Reposition &amp; Style
+              </span>
+              <button
+                type="button"
+                onClick={handleResetAdjustments}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-coral transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+            </div>
+
+            <div className="space-y-3.5">
+              {/* Size */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-scale" className="font-medium text-foreground">
+                    Subject size
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {Math.round(transform.scale * 100)}%
+                  </span>
+                </div>
+                <Slider
+                  id="slider-scale"
+                  min={20}
+                  max={180}
+                  step={1}
+                  value={[Math.round(transform.scale * 100)]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ scale: val / 100 });
+                  }}
+                />
+              </div>
+
+              {/* Horizontal Position */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-x" className="font-medium text-foreground">
+                    Horizontal position
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {transform.offsetX > 0 ? `+${transform.offsetX}%` : `${transform.offsetX}%`}
+                  </span>
+                </div>
+                <Slider
+                  id="slider-x"
+                  min={-60}
+                  max={60}
+                  step={1}
+                  value={[transform.offsetX]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ offsetX: val });
+                  }}
+                />
+              </div>
+
+              {/* Vertical Position */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-y" className="font-medium text-foreground">
+                    Vertical position
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {transform.offsetY > 0 ? `+${transform.offsetY}%` : `${transform.offsetY}%`}
+                  </span>
+                </div>
+                <Slider
+                  id="slider-y"
+                  min={-60}
+                  max={60}
+                  step={1}
+                  value={[transform.offsetY]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ offsetY: val });
+                  }}
+                />
+              </div>
+
+              {/* Rotation */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-rotation" className="font-medium text-foreground">
+                    Rotation
+                  </label>
+                  <span className="font-semibold text-muted-foreground">{transform.rotation}°</span>
+                </div>
+                <Slider
+                  id="slider-rotation"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={[transform.rotation]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ rotation: val });
+                  }}
+                />
+              </div>
+
+              {/* Shadow */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-shadow" className="font-medium text-foreground">
+                    Shadow intensity
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {transform.shadowIntensity}%
+                  </span>
+                </div>
+                <Slider
+                  id="slider-shadow"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={[transform.shadowIntensity]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ shadowIntensity: val });
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Output Format */}
+            <div className="border-t border-border pt-3.5 space-y-2.5">
+              <p className="text-xs font-bold text-foreground">Download format</p>
+              <div className="grid grid-cols-2 gap-2">
+                {(["png", "jpeg"] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => {
+                      setOutputFormat(fmt);
+                      if (fmt !== result.outputFormat) setHasLocalEdits(true);
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
+                      outputFormat === fmt
+                        ? "border-coral bg-muted text-coral"
+                        : "border-border bg-white text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {fmt === "png" ? "PNG (Lossless)" : "JPEG (Smaller)"}
+                  </button>
+                ))}
+              </div>
+
+              {outputFormat === "jpeg" && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex justify-between text-[11px]">
+                    <label htmlFor="slider-quality" className="font-medium text-muted-foreground">
+                      JPEG quality
+                    </label>
+                    <span className="font-semibold text-foreground">{jpegQuality}%</span>
+                  </div>
+                  <Slider
+                    id="slider-quality"
+                    min={60}
+                    max={100}
+                    step={1}
+                    value={[jpegQuality]}
+                    onValueChange={([val]) => {
+                      if (val !== undefined) {
+                        setHasLocalEdits(true);
+                        setJpegQuality(val);
+                      }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Adjustments update locally using your already-cut transparent PNG — no extra API calls
+            or credits used.
+          </p>
+        </aside>
+      </div>
+
+      {/* Action / Download Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-success/25 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success/12 text-success shrink-0">
+            <CheckCircle2 className="h-5 w-5" />
+          </span>
+          <div>
+            <p className="text-sm font-bold text-foreground">Background replaced!</p>
+            <p className="text-xs text-muted-foreground">
+              {result.width} × {result.height} px · AI {(result.processingMs / 1000).toFixed(2)}s +
+              Sharp {(result.compositeMs / 1000).toFixed(2)}s
+              {hasLocalEdits ? " · Local edits applied" : ""}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onProcessAgain}
+            className="h-11 rounded-xl"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Process again
+          </Button>
+          <Button type="button" variant="ghost" onClick={onResetAll} className="h-11 rounded-xl">
+            Reset all
+          </Button>
+          <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} transition={BGBAE_SPRING}>
+            <Button
+              type="button"
+              onClick={handleDownload}
+              disabled={exporting}
+              className="h-11 rounded-xl bg-brand-gradient px-6 text-sm font-semibold text-white border-0 shadow-[0_12px_28px_-12px_rgba(227,82,82,0.55)] hover:opacity-95"
+            >
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-4 w-4" aria-hidden="true" />
+              )}
+              Download {outputFormat === "jpeg" ? "JPG" : "PNG"}
+            </Button>
+          </motion.div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
