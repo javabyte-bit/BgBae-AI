@@ -185,7 +185,7 @@ $$;
 
 create or replace function public.ensure_user(_user_id uuid, _email text, _name text, _avatar text)
 returns void language plpgsql security definer set search_path = public as $$
-declare _bonus integer; _created boolean := false;
+declare _bonus integer; _created boolean := 0;
 begin
   insert into public.profiles (id, email, full_name, avatar_url)
   values (_user_id, _email, _name, _avatar)
@@ -195,7 +195,7 @@ begin
   insert into public.user_credits (user_id, available_credits) values (_user_id, _bonus)
   on conflict (user_id) do nothing;
   get diagnostics _created = row_count;
-  if _created and _bonus > 0 then
+  if _created > 0 and _bonus > 0 then
     insert into public.credit_transactions (user_id, amount, transaction_type, reference_id, description)
     values (_user_id, _bonus, 'signup_bonus', _user_id::text, 'Welcome credits')
     on conflict do nothing;
