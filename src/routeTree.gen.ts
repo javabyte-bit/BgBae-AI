@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiPlansRouteImport } from './routes/api/plans'
 import { Route as ApiRemoveBackgroundRouteImport } from './routes/api/remove-background'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
+import { Route as ApiAuthEnsureUserRouteImport } from './routes/api/auth.ensure-user'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,18 +35,25 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthEnsureUserRoute = ApiAuthEnsureUserRouteImport.update({
+  id: '/api/auth/ensure-user',
+  path: '/api/auth/ensure-user',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api/plans': typeof ApiPlansRoute
   '/api/remove-background': typeof ApiRemoveBackgroundRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/auth/ensure-user': typeof ApiAuthEnsureUserRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api/plans': typeof ApiPlansRoute
   '/api/remove-background': typeof ApiRemoveBackgroundRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/auth/ensure-user': typeof ApiAuthEnsureUserRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,30 @@ export interface FileRoutesById {
   '/api/plans': typeof ApiPlansRoute
   '/api/remove-background': typeof ApiRemoveBackgroundRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/auth/ensure-user': typeof ApiAuthEnsureUserRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/plans' | '/api/remove-background' | '/api/auth/$'
+  fullPaths:
+    | '/'
+    | '/api/plans'
+    | '/api/remove-background'
+    | '/api/auth/$'
+    | '/api/auth/ensure-user'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/plans' | '/api/remove-background' | '/api/auth/$'
-  id: '__root__' | '/' | '/api/plans' | '/api/remove-background' | '/api/auth/$'
+  to:
+    | '/'
+    | '/api/plans'
+    | '/api/remove-background'
+    | '/api/auth/$'
+    | '/api/auth/ensure-user'
+  id:
+    | '__root__'
+    | '/'
+    | '/api/plans'
+    | '/api/remove-background'
+    | '/api/auth/$'
+    | '/api/auth/ensure-user'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +92,7 @@ export interface RootRouteChildren {
   ApiPlansRoute: typeof ApiPlansRoute
   ApiRemoveBackgroundRoute: typeof ApiRemoveBackgroundRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiAuthEnsureUserRoute: typeof ApiAuthEnsureUserRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +125,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/auth/ensure-user': {
+      id: '/api/auth/ensure-user'
+      path: '/api/auth/ensure-user'
+      fullPath: '/api/auth/ensure-user'
+      preLoaderRoute: typeof ApiAuthEnsureUserRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +140,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPlansRoute: ApiPlansRoute,
   ApiRemoveBackgroundRoute: ApiRemoveBackgroundRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiAuthEnsureUserRoute: ApiAuthEnsureUserRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

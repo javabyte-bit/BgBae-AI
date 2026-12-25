@@ -6,7 +6,9 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", ".output", ".vinxi", ".oj-cache"] },
+  // `server` is the standalone Express + MongoDB backend (own package.json and
+  // tsconfig); it targets Node, not the browser, so it is linted separately.
+  { ignores: ["dist", ".output", ".vinxi", ".oj-cache", "server"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

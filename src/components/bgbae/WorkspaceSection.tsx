@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { apiErrorFromResponse, apiFetch } from "@/lib/api-client";
 import {
   DEFAULT_COMPOSITE_TRANSFORM,
   formatBytes,
@@ -45,7 +46,6 @@ interface BackendStatus {
   configured: boolean;
   provider: "n8n" | "removebg" | null;
   cloudinaryConfigured: boolean;
-  supabaseConfigured: boolean;
   compositingAvailable: boolean;
   compositingEngine: string | null;
   missingEnvVars: string[];
@@ -131,7 +131,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
   // Check real backend capability status (returns zero secrets)
   useEffect(() => {
     let active = true;
-    fetch("/api/remove-background", { method: "GET" })
+    apiFetch("/api/processing/capabilities")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -139,7 +139,6 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
           configured: Boolean(data.configured),
           provider: data.provider ?? null,
           cloudinaryConfigured: Boolean(data.cloudinaryConfigured),
-          supabaseConfigured: Boolean(data.supabaseConfigured),
           compositingAvailable: Boolean(data.compositingAvailable),
           compositingEngine: data.compositingEngine ?? null,
           missingEnvVars: Array.isArray(data.missingEnvVars) ? data.missingEnvVars : [],
@@ -385,32 +384,25 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
     formData.append("image", selectedFile);
 
     try {
-      const response = await fetch("/api/remove-background", {
+      const response = await apiFetch("/api/processing/remove-background", {
         method: "POST",
         body: formData,
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        let code = "PROCESSING_ERROR";
-        let message = `Background removal failed (HTTP ${response.status}). No credits were consumed.`;
-        let missingEnvVars: string[] | undefined;
-
-        try {
-          const body = (await response.json()) as {
-            code?: string;
-            error?: string;
-            missingEnvVars?: string[];
-          };
-          if (body.code) code = body.code;
-          if (body.error) message = body.error;
-          if (Array.isArray(body.missingEnvVars)) missingEnvVars = body.missingEnvVars;
-        } catch {
-          // non-JSON
-        }
+        const apiError = await apiErrorFromResponse(response);
 
         setPhase("error");
-        setError(missingEnvVars ? { code, message, missingEnvVars } : { code, message });
+        setError(
+          apiError.missingEnvVars.length > 0
+            ? {
+                code: apiError.code,
+                message: apiError.message,
+                missingEnvVars: apiError.missingEnvVars,
+              }
+            : { code: apiError.code, message: apiError.message },
+        );
         return;
       }
 
@@ -493,36 +485,38 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
     formData.append("shadowIntensity", String(DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity));
 
     try {
-      const response = await fetch("/api/remove-background", {
+      const response = await apiFetch("/api/processing/remove-background", {
         method: "POST",
         body: formData,
         signal: controller.signal,
       });
 
-      const data = (await response.json().catch(() => null)) as
-        | (ReplaceCompositeResult & { ok: true })
-        | { ok: false; code?: string; error?: string; missingEnvVars?: string[] }
-        | null;
-
-      if (!response.ok || !data || !("ok" in data) || !data.ok) {
-        const errObj =
-          data && "error" in data
-            ? {
-                code: data.code ?? "PROCESSING_ERROR",
-                message:
-                  data.error ??
-                  `Could not replace background (HTTP ${response.status}). No credits were consumed.`,
-                ...(Array.isArray(data.missingEnvVars)
-                  ? { missingEnvVars: data.missingEnvVars }
-                  : {}),
-              }
-            : {
-                code: "PROCESSING_ERROR",
-                message: `Could not replace background (HTTP ${response.status}). No credits were consumed.`,
-              };
+      if (!response.ok) {
+        const apiError = await apiErrorFromResponse(response);
 
         setReplacePhase("error");
-        setReplaceError(errObj);
+        setReplaceError(
+          apiError.missingEnvVars.length > 0
+            ? {
+                code: apiError.code,
+                message: apiError.message,
+                missingEnvVars: apiError.missingEnvVars,
+              }
+            : { code: apiError.code, message: apiError.message },
+        );
+        return;
+      }
+
+      const data = (await response.json().catch(() => null)) as
+        | (ReplaceCompositeResult & { ok: true })
+        | null;
+
+      if (!data) {
+        setReplacePhase("error");
+        setReplaceError({
+          code: "PROCESSING_ERROR",
+          message: "Could not replace background. No credits were consumed.",
+        });
         return;
       }
 

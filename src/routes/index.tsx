@@ -1,6 +1,7 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+
+import { createFileRoute } from "@tanstack/react-router";
 import { MotionConfig } from "framer-motion";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AuthDialog } from "@/components/bgbae/AuthDialog";
@@ -12,7 +13,31 @@ import { Navbar } from "@/components/bgbae/Navbar";
 import { PricingSection } from "@/components/bgbae/PricingSection";
 import { ShowcaseSection } from "@/components/bgbae/ShowcaseSection";
 import { WorkspaceSection } from "@/components/bgbae/WorkspaceSection";
-import { lovable } from "@/integrations/lovable-client";
+import { apiJson } from "@/lib/api-client";
+
+type NavbarUser = {
+  name: string | null;
+  email: string | null;
+  image: string | null;
+};
+
+/** Shape of the member returned by GET /api/auth/me. */
+type ApiUser = {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+  role: string;
+  emailVerified: boolean;
+};
+
+function mapApiUser(user: ApiUser): NavbarUser {
+  return {
+    name: user.name || null,
+    email: user.email || null,
+    image: user.avatar || null,
+  };
+}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -23,7 +48,10 @@ export const Route = createFileRoute("/")({
         content:
           "Remove image backgrounds in one click with BgBae AI. Upload JPG, PNG, or WebP up to 10 MB and download crisp transparent PNGs for e-commerce and creator workflows.",
       },
-      { property: "og:title", content: "BgBae AI — Backgrounds? Gone. Magic? Done." },
+      {
+        property: "og:title",
+        content: "BgBae AI — Backgrounds? Gone. Magic? Done.",
+      },
       {
         property: "og:description",
         content:
@@ -35,69 +63,71 @@ export const Route = createFileRoute("/")({
 });
 
 function BgBaeHomePage() {
-  const { session } = Route.useRouteContext();
-  const router = useRouter();
-
   const [authOpen, setAuthOpen] = useState(false);
-  const [externalFile, setExternalFile] = useState<{ file: File; nonce: number } | null>(null);
 
-  const user = session?.user
-    ? {
-        name: session.user.name,
-        email: session.user.email,
-        image: session.user.image,
+  const [externalFile, setExternalFile] = useState<{
+    file: File;
+    nonce: number;
+  } | null>(null);
+
+  const [user, setUser] = useState<NavbarUser | null>(null);
+
+  // Load the signed-in member from the Express API (httpOnly session cookie).
+  useEffect(() => {
+    let active = true;
+
+    const loadUser = async () => {
+      try {
+        const data = await apiJson<{ ok: true; user: ApiUser }>("/api/auth/me");
+
+        if (!active) return;
+        setUser(mapApiUser(data.user));
+      } catch {
+        if (!active) return;
+        setUser(null);
       }
-    : null;
+    };
+
+    void loadUser();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const scrollToWorkspace = useCallback(() => {
-    const el = document.getElementById("workspace");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const element = document.getElementById("workspace");
+
+    if (element) {
+      element.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
     }
   }, []);
 
   const handleQuickFileSelect = useCallback(
     (file: File) => {
-      setExternalFile({ file, nonce: Date.now() });
+      setExternalFile({
+        file,
+        nonce: Date.now(),
+      });
+
       window.setTimeout(scrollToWorkspace, 80);
     },
     [scrollToWorkspace],
   );
 
   const handleSignIn = async () => {
-    const redirect =
-      typeof window !== "undefined" ? `${window.location.origin}/` : "/";
-    const authApi = lovable.auth as unknown as {
-      signIn?: {
-        social?: (opts: { provider: string; callbackURL?: string }) => Promise<unknown>;
-      };
-      signInWithRedirect?: (opts?: { returnTo?: string }) => Promise<unknown>;
-    };
-
-    if (typeof authApi.signInWithRedirect === "function") {
-      await authApi.signInWithRedirect({ returnTo: redirect });
-      return;
-    }
-
-    if (typeof authApi.signIn?.social === "function") {
-      await authApi.signIn.social({ provider: "google", callbackURL: redirect });
-      return;
-    }
-
-    if (typeof window !== "undefined") {
-      window.location.href = `/api/auth/sign-in?callbackURL=${encodeURIComponent(redirect)}`;
-    }
+    const data = await apiJson<{ ok: true; user: ApiUser }>("/api/auth/me");
+    setUser(mapApiUser(data.user));
   };
 
   const handleSignOut = async () => {
     try {
-      const authApi = lovable.auth as unknown as {
-        signOut?: () => Promise<unknown>;
-      };
-      if (typeof authApi.signOut === "function") {
-        await authApi.signOut();
-      }
-      await router.invalidate();
+      await apiJson("/api/auth/logout", { method: "POST" });
+
+      setUser(null);
       toast.success("Signed out successfully");
     } catch {
       toast.error("Could not sign out right now. Please try again.");
@@ -136,7 +166,11 @@ function BgBaeHomePage() {
           onOpenAuth={() => setAuthOpen(true)}
         />
 
-        <AuthDialog open={authOpen} onOpenChange={setAuthOpen} onSignIn={handleSignIn} />
+        <AuthDialog
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          onSignIn={handleSignIn}
+        />
       </div>
     </MotionConfig>
   );
