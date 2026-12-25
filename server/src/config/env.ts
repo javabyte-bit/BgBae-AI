@@ -37,6 +37,10 @@ const EnvSchema = z.object({
   N8N_WEBHOOK_SECRET: z.string().trim().optional(),
   REMOVE_BG_API_KEY: z.string().trim().optional(),
 
+  // Experimental Bria RMBG 3.0 provider. Development-only: ignored in production
+  // so the normal n8n -> remove.bg precedence is never overridden.
+  BRIA_API_TOKEN: z.string().trim().optional(),
+
   // --- Phase 5 - Cloudinary storage (optional: results are returned inline when unset) ---
   CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
   CLOUDINARY_API_KEY: z.string().trim().optional(),
@@ -83,6 +87,7 @@ export const env = {
   n8nWebhookUrl: raw.N8N_WEBHOOK_URL,
   n8nWebhookSecret: raw.N8N_WEBHOOK_SECRET,
   removeBgApiKey: raw.REMOVE_BG_API_KEY,
+  briaApiToken: raw.BRIA_API_TOKEN,
 
   cloudinaryCloudName: raw.CLOUDINARY_CLOUD_NAME,
   cloudinaryApiKey: raw.CLOUDINARY_API_KEY,

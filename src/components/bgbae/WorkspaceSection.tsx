@@ -44,7 +44,7 @@ type ResultViewMode = "slider" | "cutout" | "original" | "side-by-side";
 
 interface BackendStatus {
   configured: boolean;
-  provider: "n8n" | "removebg" | null;
+  provider: "n8n" | "removebg" | "bria" | null;
   cloudinaryConfigured: boolean;
   compositingAvailable: boolean;
   compositingEngine: string | null;
@@ -69,6 +69,12 @@ interface BackdropPreset {
   id: string;
   label: string;
   className: string;
+}
+
+function liveProviderLabel(provider: BackendStatus["provider"]): string {
+  if (provider === "n8n") return "n8n workflow";
+  if (provider === "bria") return "Bria";
+  return "remove.bg API";
 }
 
 const BACKDROP_PRESETS: BackdropPreset[] = [
@@ -583,7 +589,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
               {status.configured ? (
                 <div className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/8 px-3.5 py-1.5 text-xs font-semibold text-success">
                   <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
-                  Live API ready ({status.provider === "n8n" ? "n8n workflow" : "remove.bg API"}
+                  Live API ready ({liveProviderLabel(status.provider)}
                   {status.compositingAvailable ? " + Sharp compositing" : ""})
                 </div>
               ) : (
