@@ -41,6 +41,31 @@ const EnvSchema = z.object({
   // so the normal n8n -> remove.bg precedence is never overridden.
   BRIA_API_TOKEN: z.string().trim().optional(),
 
+  // --- Phase 6 - self-hosted rembg provider ---
+  // Optional explicit provider selector. When set, ONLY that provider is used
+  // (no silent fallback to another provider). Leave unset to keep the default
+  // precedence: n8n -> remove.bg -> Bria (development only).
+  BG_REMOVAL_PROVIDER: z.preprocess(
+    emptyToUndefined,
+    z.enum(["n8n", "removebg", "bria", "rembg", "knockout"]).optional(),
+  ),
+  // Base URL of the self-hosted rembg service (e.g. http://127.0.0.1:7000).
+  // Inference endpoint is POST {REMBG_API_URL}/api/remove.
+  REMBG_API_URL: optionalUrl,
+  // Session model sent explicitly to rembg. rembg has its own built-in default
+  // (u2net), so this is always sent to avoid using the wrong model by accident.
+  REMBG_MODEL: z.string().trim().default("birefnet-general-lite"),
+  // CPU inference on birefnet-general-lite can be slow; how long to wait before
+  // treating the call as timed out.
+  REMBG_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(120_000),
+
+  // --- Phase 7 - Knockout API (useknockout.com) cloud provider ---
+  // Server-side only: the token is never returned to a client or logged.
+  KNOCKOUT_TOKEN: z.string().trim().optional(),
+  // Base URL of the Knockout API. Inference endpoint is POST {KNOCKOUT_API_URL}/remove.
+  KNOCKOUT_API_URL: optionalUrl,
+  KNOCKOUT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(120_000),
+
   // --- Phase 5 - Cloudinary storage (optional: results are returned inline when unset) ---
   CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
   CLOUDINARY_API_KEY: z.string().trim().optional(),
@@ -88,6 +113,15 @@ export const env = {
   n8nWebhookSecret: raw.N8N_WEBHOOK_SECRET,
   removeBgApiKey: raw.REMOVE_BG_API_KEY,
   briaApiToken: raw.BRIA_API_TOKEN,
+
+  bgRemovalProvider: raw.BG_REMOVAL_PROVIDER,
+  rembgApiUrl: raw.REMBG_API_URL,
+  rembgModel: raw.REMBG_MODEL,
+  rembgTimeoutMs: raw.REMBG_TIMEOUT_MS,
+
+  knockoutToken: raw.KNOCKOUT_TOKEN,
+  knockoutApiUrl: raw.KNOCKOUT_API_URL,
+  knockoutTimeoutMs: raw.KNOCKOUT_TIMEOUT_MS,
 
   cloudinaryCloudName: raw.CLOUDINARY_CLOUD_NAME,
   cloudinaryApiKey: raw.CLOUDINARY_API_KEY,

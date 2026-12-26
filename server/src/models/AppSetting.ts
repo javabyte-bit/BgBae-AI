@@ -3,7 +3,7 @@ import { Schema, model } from "mongoose";
 export const APP_SETTING_DEFAULTS = {
   free_daily_limit: 3,
   guest_daily_limit: 2,
-  signup_bonus_credits: 5,
+  signup_bonus_credits: 8,
   result_retention_hours: 24,
 } as const;
 

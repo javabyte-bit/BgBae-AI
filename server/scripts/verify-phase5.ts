@@ -154,6 +154,9 @@ async function main(): Promise<void> {
   process.env["API_PUBLIC_URL"] = "http://localhost:4000";
   process.env["N8N_WEBHOOK_URL"] = `http://127.0.0.1:${providerPort}/webhook`;
   process.env["N8N_WEBHOOK_SECRET"] = "verify-webhook-secret";
+  // Pin provider selection to the default precedence (n8n first) so an ambient
+  // BG_REMOVAL_PROVIDER in server/.env (e.g. knockout) cannot leak in here.
+  process.env["BG_REMOVAL_PROVIDER"] = "";
   // Keep the harness hermetic: force the email service into log-only mode so a
   // live RESEND_API_KEY in server/.env never makes registration hit the network.
   // dotenv only fills keys that are absent, so an explicit empty string wins.
@@ -237,7 +240,7 @@ async function main(): Promise<void> {
     check("the provider receives the subject image and the shared secret, nothing more");
 
     const afterFirst = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFirst.body.credits.availableCredits, 5, "paid credits changed on a free removal");
+    assert.equal(afterFirst.body.credits.availableCredits, 8, "paid credits changed on a free removal");
     assert.equal(afterFirst.body.credits.dailyFreeUsed, 1);
     check("a successful removal spends the daily-free allowance, not paid credits");
 
@@ -302,7 +305,7 @@ async function main(): Promise<void> {
     providerMode = "ok";
 
     const afterFailure = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFailure.body.credits.availableCredits, 5, "the held paid credit was not refunded");
+    assert.equal(afterFailure.body.credits.availableCredits, 8, "the held paid credit was not refunded");
     assert.equal(afterFailure.body.credits.dailyFreeUsed, 3, "a failed removal permanently consumed an allowance");
     check("a failed removal refunds the hold and never permanently deducts");
 
@@ -348,7 +351,7 @@ async function main(): Promise<void> {
     check("a signed-out visitor gets 2 free removals per day, then is blocked");
 
     const finalSummary = await getCreditSummary(userId);
-    assert.equal(finalSummary.availableCredits, 5);
+    assert.equal(finalSummary.availableCredits, 8);
     assert.equal(finalSummary.dailyFreeUsed, 3);
     check("the member's ledger is intact after the full run");
 

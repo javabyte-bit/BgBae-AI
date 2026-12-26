@@ -70,6 +70,8 @@ describe("Replace Background helpers", () => {
     form.append("offsetY", "-10");
     form.append("rotation", "25");
     form.append("shadowIntensity", "60");
+    form.append("brightness", "-30");
+    form.append("contrast", "45");
 
     const parsed = parseCompositeTransformFromFormData(form);
     expect(parsed).toEqual({
@@ -78,6 +80,8 @@ describe("Replace Background helpers", () => {
       offsetY: -10,
       rotation: 25,
       shadowIntensity: 60,
+      brightness: -30,
+      contrast: 45,
     });
 
     expect(sanitizeCompositeFilename("My Product!! (2).webp", "png")).toBe(

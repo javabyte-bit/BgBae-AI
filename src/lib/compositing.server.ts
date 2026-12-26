@@ -9,6 +9,7 @@
  */
 
 import {
+  applyBrightnessContrastToPixels,
   clampCompositeTransform,
   COMPOSITE_SHADOW_RGB,
   computeCompositeShadow,
@@ -249,7 +250,31 @@ export async function compositeSubjectOnBackground(
     const targetW = Math.max(1, Math.round(rawSubW * baseFitScale * transform.scale));
     const targetH = Math.max(1, Math.round(rawSubH * baseFitScale * transform.scale));
 
-    let subjectPipeline = sharp(subjectBuffer, {
+    // 3a. Apply brightness/contrast to the subject's RGB channels (alpha preserved)
+    //     BEFORE scaling/rotation, mirroring the client pipeline so preview == export
+    //     == server. Skipped entirely when both adjustments are neutral so the default
+    //     request keeps its existing single-pass decode.
+    let subjectSource: Buffer = subjectBuffer;
+    let subjectRaw: { width: number; height: number; channels: number } | null = null;
+    if (transform.brightness !== 0 || transform.contrast !== 0) {
+      const decoded = await sharp(subjectBuffer, {
+        limitInputPixels: MAX_INPUT_PIXELS,
+        failOn: "error",
+      })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      applyBrightnessContrastToPixels(decoded.data, transform.brightness, transform.contrast);
+      subjectSource = decoded.data;
+      subjectRaw = {
+        width: decoded.info.width,
+        height: decoded.info.height,
+        channels: 4,
+      };
+    }
+
+    let subjectPipeline = sharp(subjectSource, {
+      ...(subjectRaw ? { raw: subjectRaw } : {}),
       limitInputPixels: MAX_INPUT_PIXELS,
       failOn: "error",
     })

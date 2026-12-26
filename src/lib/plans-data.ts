@@ -22,7 +22,7 @@ export interface AppLimits {
 export const DEFAULT_APP_LIMITS: AppLimits = {
   freeDailyLimit: 3,
   guestDailyLimit: 2,
-  signupBonusCredits: 5,
+  signupBonusCredits: 8,
   resultRetentionHours: 24,
 };
 

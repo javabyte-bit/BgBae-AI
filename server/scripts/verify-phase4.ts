@@ -82,6 +82,10 @@ async function main(): Promise<void> {
   process.env["CORS_ORIGINS"] = "http://localhost:5173";
   process.env["APP_URL"] = "http://localhost:5173";
   process.env["API_PUBLIC_URL"] = "http://localhost:4000";
+  // Keep the harness hermetic: force the email service into log-only mode so a
+  // live RESEND_API_KEY in server/.env never makes registration hit the network.
+  // dotenv only fills keys that are absent, so an explicit empty string wins.
+  process.env["RESEND_API_KEY"] = "";
 
   const { connectDatabase, disconnectDatabase } = await import("../src/db/connect.js");
   const { createApp } = await import("../src/app.js");
@@ -135,16 +139,57 @@ async function main(): Promise<void> {
     const userId = String(user!._id);
 
     const summary = await getCreditSummary(userId);
-    assert.equal(summary.availableCredits, 5, "welcome credits not granted");
+    assert.equal(summary.availableCredits, 8, "welcome credits not granted");
     assert.equal(summary.dailyFreeLimit, 3);
     assert.equal(summary.dailyFreeRemaining, 3);
-    check("new account gets exactly 5 welcome credits and 3 daily-free removals");
+    check("new account gets exactly 8 welcome credits and 3 daily-free removals");
 
     assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
     await ensureUserCredits(userId); // idempotency
     assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
-    assert.equal((await getCreditSummary(userId)).availableCredits, 5);
+    assert.equal((await getCreditSummary(userId)).availableCredits, 8);
     check("ensure_user is idempotent — welcome credits granted exactly once");
+
+    // Repeated logins must never re-grant the welcome bonus.
+    for (let index = 0; index < 3; index += 1) {
+      const repeat = await postJson(base, "/api/auth/login", { email, password }, jar);
+      assert.equal(repeat.status, 200);
+    }
+    assert.equal((await getCreditSummary(userId)).availableCredits, 8, "repeated logins re-granted credits");
+    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
+    check("repeated logins never re-grant the welcome bonus");
+
+    // An existing member's balance must survive logging in again.
+    const legacyEmail = "legacy@example.com";
+    await postJson(base, "/api/auth/register", { name: "Legacy", email: legacyEmail, password });
+    const legacyUser = await User.findOne({ email: legacyEmail });
+    const legacyId = String(legacyUser!._id);
+    await UserCredits.updateOne({ userId: legacyId }, { $set: { availableCredits: 42 } });
+    const legacyLogin = await postJson(base, "/api/auth/login", { email: legacyEmail, password }, jar);
+    assert.equal(legacyLogin.status, 200);
+    assert.equal((await getCreditSummary(legacyId)).availableCredits, 42, "existing balance was overwritten");
+    assert.equal(
+      await CreditTransaction.countDocuments({ userId: legacyId, transactionType: "signup_bonus" }),
+      1,
+    );
+    check("an existing member's balance is preserved across logins");
+
+    // Concurrent logins must still grant the bonus exactly once.
+    const concurrentEmail = "concurrent@example.com";
+    await postJson(base, "/api/auth/register", { name: "Concurrent", email: concurrentEmail, password });
+    const concurrentUser = await User.findOne({ email: concurrentEmail });
+    const concurrentId = String(concurrentUser!._id);
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        postJson(base, "/api/auth/login", { email: concurrentEmail, password }),
+      ),
+    );
+    assert.equal(
+      await CreditTransaction.countDocuments({ userId: concurrentId, transactionType: "signup_bonus" }),
+      1,
+    );
+    assert.equal((await getCreditSummary(concurrentId)).availableCredits, 8);
+    check("concurrent logins grant the welcome bonus exactly once");
 
     const wrongPassword = await postJson(base, "/api/auth/login", { email, password: "wrong-password" });
     assert.equal(wrongPassword.status, 401);
@@ -159,7 +204,7 @@ async function main(): Promise<void> {
     const me = await getJson(base, "/api/auth/me", jar);
     assert.equal(me.status, 200);
     assert.equal(me.body.user.email, email);
-    assert.equal(me.body.credits.availableCredits, 5);
+    assert.equal(me.body.credits.availableCredits, 8);
     check("GET /api/auth/me returns the session user plus credit summary");
 
     const oldRefresh = jar.get("bgbae_refresh")!;
@@ -260,7 +305,7 @@ async function main(): Promise<void> {
     check("a second request while a job is in flight is rejected");
 
     assert.equal(await failJob(paid.jobId, "provider error"), true);
-    assert.equal((await getCreditSummary(creditId)).availableCredits, 5);
+    assert.equal((await getCreditSummary(creditId)).availableCredits, 8);
     check("a failed removal refunds the held credit (no permanent deduction)");
 
     assert.equal(
@@ -283,7 +328,7 @@ async function main(): Promise<void> {
       }),
       false,
     );
-    assert.equal((await getCreditSummary(creditId)).availableCredits, 15);
+    assert.equal((await getCreditSummary(creditId)).availableCredits, 18);
     check("add_credits is once-only per reference and updates the balance a single time");
 
     // --------------------------------------------------- guest allowance ---

@@ -110,6 +110,10 @@ export function ReplaceBackgroundEditor({
   const frameSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  // Guards the one-time error toast and a bounded self-heal retry, so a transient
+  // failure can never silently freeze the preview forever.
+  const renderErrorNotifiedRef = useRef(false);
+  const retriedSeqRef = useRef(-1);
 
   // Pre-decoded layers (populated by the preload effect further down) let a drag
   // frame repaint synchronously instead of re-decoding both images every frame.
@@ -153,23 +157,40 @@ export function ReplaceBackgroundEditor({
         maxDimension: PREVIEW_MAX_DIMENSION,
       })
         .then((rendered) => {
-          // Apply EVERY finished frame (in order) so the preview advances continuously
-          // while dragging. Only skip a frame older than one already on screen, or a
-          // frame finishing after a reset. Dropping "superseded" frames instead would
-          // stall the preview for the whole drag whenever a paint takes >1 frame.
+          // Apply every finished frame in order so the preview advances continuously
+          // while dragging. Only a frame that is older than what is ALREADY on screen
+          // is skipped — never the newest one — so the preview always converges on the
+          // current slider values.
+          if (seq < appliedSeqRef.current) return;
           if (!latestRef.current.hasLocalEdits) return;
-          if (seq <= appliedSeqRef.current) return;
           appliedSeqRef.current = seq;
+          renderErrorNotifiedRef.current = false;
           const nextUrl = URL.createObjectURL(rendered.blob);
           const prevUrl = liveBlobRef.current;
           liveBlobRef.current = nextUrl;
           setLivePreviewUrl(nextUrl);
           // Revoke the previous URL a beat later so the <img> never points at a
           // freshly-revoked blob mid-swap.
-          if (prevUrl) window.setTimeout(() => URL.revokeObjectURL(prevUrl), 1000);
+          if (prevUrl && prevUrl !== nextUrl) {
+            window.setTimeout(() => URL.revokeObjectURL(prevUrl), 1000);
+          }
         })
-        .catch(() => {
-          // keep previous frame on transient error
+        .catch((error: unknown) => {
+          // NEVER swallow: a silent rejection here is exactly what left the preview
+          // frozen while the slider numbers kept updating.
+          console.error("[BgBae] Live preview render failed", error);
+          if (!renderErrorNotifiedRef.current) {
+            renderErrorNotifiedRef.current = true;
+            toast.error(
+              "Live preview could not update, but your download still includes the changes.",
+            );
+          }
+          // Bounded self-heal: retry each frame generation at most once with the
+          // latest values so a transient decode/canvas hiccup recovers on its own.
+          if (latestRef.current.hasLocalEdits && retriedSeqRef.current !== seq) {
+            retriedSeqRef.current = seq;
+            schedulePreviewRender();
+          }
         });
     });
   }, [result.subjectPngDataUrl, activeBackgroundUrl]);
@@ -504,6 +525,50 @@ export function ReplaceBackgroundEditor({
                   value={[transform.shadowIntensity]}
                   onValueChange={([val]) => {
                     if (val !== undefined) updateTransform({ shadowIntensity: val });
+                  }}
+                />
+              </div>
+
+              {/* Brightness (foreground RGB only — background is never touched) */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-brightness" className="font-medium text-foreground">
+                    Brightness
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {transform.brightness > 0 ? `+${transform.brightness}` : transform.brightness}
+                  </span>
+                </div>
+                <Slider
+                  id="slider-brightness"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={[transform.brightness]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ brightness: val });
+                  }}
+                />
+              </div>
+
+              {/* Contrast (foreground RGB only — background is never touched) */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="slider-contrast" className="font-medium text-foreground">
+                    Contrast
+                  </label>
+                  <span className="font-semibold text-muted-foreground">
+                    {transform.contrast > 0 ? `+${transform.contrast}` : transform.contrast}
+                  </span>
+                </div>
+                <Slider
+                  id="slider-contrast"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={[transform.contrast]}
+                  onValueChange={([val]) => {
+                    if (val !== undefined) updateTransform({ contrast: val });
                   }}
                 />
               </div>

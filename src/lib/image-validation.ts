@@ -137,6 +137,10 @@ export interface CompositeTransform {
   rotation: number;
   /** Soft drop shadow intensity (0 to 100). */
   shadowIntensity: number;
+  /** Foreground RGB brightness shift (-100 darker to 100 brighter). Alpha untouched. */
+  brightness: number;
+  /** Foreground RGB contrast shift (-100 flat to 100 punchy). Alpha untouched. */
+  contrast: number;
 }
 
 export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
@@ -145,7 +149,39 @@ export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
   offsetY: 0,
   rotation: 0,
   shadowIntensity: 28,
+  brightness: 0,
+  contrast: 0,
 };
+
+/**
+ * In-place RGB brightness/contrast for RGBA pixel buffers. Single source of truth so
+ * the live preview, the PNG/JPEG export, and the Sharp server path all agree.
+ *
+ * - `brightness` (-100..100) is an additive shift of every RGB channel (±255 max).
+ * - `contrast` (-100..100) scales the deviation from mid-grey 128: factor `1 + c/100`
+ *   (0 = flat grey at -100, 1 = unchanged at 0, 2 = doubled at +100).
+ * - The alpha channel is NEVER touched — including on fully transparent pixels, whose
+ *   RGB is left alone so no colour can bleed out of otherwise invisible edges.
+ */
+export function applyBrightnessContrastToPixels(
+  data: Uint8ClampedArray | Uint8Array,
+  brightness: number,
+  contrast: number,
+): void {
+  const b = (Number.isFinite(brightness) ? Math.max(-100, Math.min(100, brightness)) : 0) * 2.55;
+  const c = Number.isFinite(contrast) ? Math.max(-100, Math.min(100, contrast)) : 0;
+  if (b === 0 && c === 0) return;
+  const factor = 1 + c / 100;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    // Clamp explicitly so the result is identical whether the buffer is a
+    // Uint8ClampedArray (canvas/ImageData) or a plain Uint8Array/Buffer (Sharp raw).
+    data[i] = Math.max(0, Math.min(255, (data[i]! - 128) * factor + 128 + b));
+    data[i + 1] = Math.max(0, Math.min(255, (data[i + 1]! - 128) * factor + 128 + b));
+    data[i + 2] = Math.max(0, Math.min(255, (data[i + 2]! - 128) * factor + 128 + b));
+  }
+}
 
 function clampNumber(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -185,6 +221,18 @@ export function clampCompositeTransform(
       0,
       100,
       DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+    ),
+    brightness: clampNumber(
+      partial.brightness ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.brightness,
+    ),
+    contrast: clampNumber(
+      partial.contrast ?? DEFAULT_COMPOSITE_TRANSFORM.contrast,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.contrast,
     ),
   };
 }
@@ -254,6 +302,8 @@ export function parseCompositeTransformFromFormData(formData: FormData): Composi
     offsetY: num("offsetY") ?? DEFAULT_COMPOSITE_TRANSFORM.offsetY,
     rotation: num("rotation") ?? DEFAULT_COMPOSITE_TRANSFORM.rotation,
     shadowIntensity: num("shadowIntensity") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+    brightness: num("brightness") ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
+    contrast: num("contrast") ?? DEFAULT_COMPOSITE_TRANSFORM.contrast,
   });
 }
 

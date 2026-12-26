@@ -89,11 +89,11 @@ function previewImg(): HTMLImageElement {
 }
 
 describe("ReplaceBackgroundEditor live editing", () => {
-  it("renders exactly the five Reposition & Style sliders and no Apply button", () => {
+  it("renders exactly the seven Reposition & Style sliders and no Apply button", () => {
     renderEditor();
 
     const sliders = screen.getAllByRole("slider");
-    expect(sliders).toHaveLength(5);
+    expect(sliders).toHaveLength(7);
 
     for (const label of [
       "Subject size",
@@ -101,6 +101,8 @@ describe("ReplaceBackgroundEditor live editing", () => {
       "Vertical position",
       "Rotation",
       "Shadow intensity",
+      "Brightness",
+      "Contrast",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -114,14 +116,14 @@ describe("ReplaceBackgroundEditor live editing", () => {
     expect(previewImg().src).toBe(RESULT.compositeDataUrl);
 
     const sliders = screen.getAllByRole("slider");
-    // Nudge every slider: size, X, Y, rotation, shadow.
+    // Nudge every slider: size, X, Y, rotation, shadow, brightness, contrast.
     for (const slider of sliders) {
       fireEvent.keyDown(slider, { key: "ArrowRight" });
     }
 
     await waitFor(() => expect(renderSpy).toHaveBeenCalled());
 
-    // The latest call must carry the combined transform of all five sliders,
+    // The latest call must carry the combined transform of all seven sliders,
     // computed entirely client-side against the isolated subject + background.
     const lastCall = renderSpy.mock.calls.at(-1)?.[0] as {
       transform: typeof DEFAULT_COMPOSITE_TRANSFORM;
@@ -132,6 +134,8 @@ describe("ReplaceBackgroundEditor live editing", () => {
       offsetY: 1,
       rotation: 1,
       shadowIntensity: 29,
+      brightness: 1,
+      contrast: 1,
     });
 
     // Preview shows the freshly rendered blob, not the server composite.
@@ -163,7 +167,7 @@ describe("ReplaceBackgroundEditor live editing", () => {
     expect(new Set(scales).size).toBeGreaterThan(1);
   });
 
-  it("Reset restores all five defaults and the original server preview", async () => {
+  it("Reset restores all seven defaults and the original server preview", async () => {
     renderEditor();
 
     const sliders = screen.getAllByRole("slider");
@@ -185,6 +189,8 @@ describe("ReplaceBackgroundEditor live editing", () => {
     expect(
       screen.getByText(`${DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity}%`),
     ).toBeInTheDocument();
+    // Brightness and Contrast both return to a bare "0" (offsets read "0%" / rotation "0°").
+    expect(screen.getAllByText("0")).toHaveLength(2);
 
     // No further client render is triggered once we're back on the server composite.
     expect(renderSpy).not.toHaveBeenCalled();

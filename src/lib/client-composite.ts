@@ -1,4 +1,5 @@
 import {
+  applyBrightnessContrastToPixels,
   computeCompositeShadow,
   type CompositeOutputFormat,
   type CompositeTransform,
@@ -11,6 +12,34 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error("Could not load image for compositing preview."));
     img.src = src;
   });
+}
+
+/**
+ * Decodes the subject once, applies brightness/contrast to a copy of its RGB pixels
+ * (alpha preserved), and returns a drawable source for the transform stage. Returns
+ * the original image untouched when both adjustments are neutral, avoiding a needless
+ * decode + pixel pass on every drag frame.
+ */
+export function prepareSubjectSource(
+  image: HTMLImageElement,
+  width: number,
+  height: number,
+  brightness: number,
+  contrast: number,
+): CanvasImageSource {
+  if (!brightness && !contrast) return image;
+  if (width <= 0 || height <= 0) return image;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return image;
+  ctx.drawImage(image, 0, 0, width, height);
+  const imageData = ctx.getImageData(0, 0, width, height);
+  applyBrightnessContrastToPixels(imageData.data, brightness, contrast);
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
 }
 
 export interface ClientCompositeOptions {
@@ -117,6 +146,17 @@ export async function renderClientCompositeBlob(
   });
   const { canvasWidth, canvasHeight, drawWidth, drawHeight, centerX, centerY } = geo;
 
+  // Step 2–3: adjust the subject's own RGB (alpha + transparent edges preserved)
+  // BEFORE any scaling/rotation, so the transform and shadow always match the
+  // adjusted silhouette. Neutral adjustments skip the pixel pass entirely.
+  const subjectSource = prepareSubjectSource(
+    subjectImg,
+    subjectImg.naturalWidth || 1,
+    subjectImg.naturalHeight || 1,
+    options.transform.brightness,
+    options.transform.contrast,
+  );
+
   const canvas = document.createElement("canvas");
   canvas.width = canvasWidth;
   canvas.height = canvasHeight;
@@ -161,7 +201,7 @@ export async function renderClientCompositeBlob(
   }
 
   // Subject is drawn centred on its own centre, so scale and rotation both pivot there.
-  ctx.drawImage(subjectImg, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+  ctx.drawImage(subjectSource, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
   ctx.restore();
 
   const mimeType: "image/png" | "image/jpeg" =

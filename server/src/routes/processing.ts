@@ -190,7 +190,7 @@ processingRouter.post(
     const capabilities = getBackendCapabilities();
     if (!capabilities.configured) {
       throw new ServiceUnavailableError(
-        "Live background removal is not connected yet. Set N8N_WEBHOOK_URL (or REMOVE_BG_API_KEY) on the server to enable processing.",
+        "Live background removal is not connected yet. Set N8N_WEBHOOK_URL (or REMOVE_BG_API_KEY, REMBG_API_URL or KNOCKOUT_API_URL) on the server to enable processing.",
         "CONFIG_MISSING",
         { missingEnvVars: capabilities.missingEnvVars },
       );
