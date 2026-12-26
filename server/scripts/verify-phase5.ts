@@ -154,6 +154,10 @@ async function main(): Promise<void> {
   process.env["API_PUBLIC_URL"] = "http://localhost:4000";
   process.env["N8N_WEBHOOK_URL"] = `http://127.0.0.1:${providerPort}/webhook`;
   process.env["N8N_WEBHOOK_SECRET"] = "verify-webhook-secret";
+  // Keep the harness hermetic: force the email service into log-only mode so a
+  // live RESEND_API_KEY in server/.env never makes registration hit the network.
+  // dotenv only fills keys that are absent, so an explicit empty string wins.
+  process.env["RESEND_API_KEY"] = "";
   delete process.env["REMOVE_BG_API_KEY"];
   delete process.env["CLOUDINARY_CLOUD_NAME"];
   delete process.env["CLOUDINARY_API_KEY"];

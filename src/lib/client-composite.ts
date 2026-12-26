@@ -12,10 +12,24 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 export interface ClientCompositeOptions {
   subjectSrc: string;
   backgroundSrc: string;
+  /** Optional pre-decoded layers so a drag frame can repaint without re-decoding. */
+  subjectImage?: HTMLImageElement | null;
+  backgroundImage?: HTMLImageElement | null;
   transform: CompositeTransform;
   outputFormat: CompositeOutputFormat;
   jpegQuality: number;
   maxDimension?: number;
+}
+
+/**
+ * Decodes both layers once so callers can pass them back via `subjectImage`
+ * / `backgroundImage` and repaint synchronously on every drag frame.
+ */
+export function preloadCompositeImages(
+  subjectSrc: string,
+  backgroundSrc: string,
+): Promise<[HTMLImageElement, HTMLImageElement]> {
+  return Promise.all([loadHtmlImage(subjectSrc), loadHtmlImage(backgroundSrc)]);
 }
 
 /**
@@ -27,8 +41,12 @@ export async function renderClientCompositeBlob(
   options: ClientCompositeOptions,
 ): Promise<{ blob: Blob; width: number; height: number; mimeType: "image/png" | "image/jpeg" }> {
   const [subjectImg, bgImg] = await Promise.all([
-    loadHtmlImage(options.subjectSrc),
-    loadHtmlImage(options.backgroundSrc),
+    options.subjectImage
+      ? Promise.resolve(options.subjectImage)
+      : loadHtmlImage(options.subjectSrc),
+    options.backgroundImage
+      ? Promise.resolve(options.backgroundImage)
+      : loadHtmlImage(options.backgroundSrc),
   ]);
 
   const maxDim = options.maxDimension ?? 2400;

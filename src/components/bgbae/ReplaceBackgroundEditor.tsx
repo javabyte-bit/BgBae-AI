@@ -8,12 +8,12 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { renderClientCompositeBlob } from "@/lib/client-composite";
+import { preloadCompositeImages, renderClientCompositeBlob } from "@/lib/client-composite";
 import {
   DEFAULT_COMPOSITE_TRANSFORM,
   formatBytes,
@@ -25,6 +25,18 @@ import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { BGBAE_EASE, BGBAE_SPRING } from "./motion";
 
 type EditorViewMode = "composite" | "compare" | "subject" | "background";
+
+// requestAnimationFrame wrappers with a timer fallback for environments (jsdom)
+// where rAF is unavailable.
+const scheduleFrame = (cb: () => void): number =>
+  typeof window.requestAnimationFrame === "function"
+    ? window.requestAnimationFrame(cb)
+    : (window.setTimeout(cb, 16) as unknown as number);
+
+const cancelFrame = (id: number): void => {
+  if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(id);
+  else window.clearTimeout(id);
+};
 
 export interface ReplaceCompositeResult {
   compositeDataUrl: string;
@@ -68,32 +80,66 @@ export function ReplaceBackgroundEditor({
   const [livePreviewUrl, setLivePreviewUrl] = useState<string>(result.compositeDataUrl);
   const liveBlobRef = useRef<string | null>(null);
 
-  // Cleanup generated preview object URLs
+  // Latest adjustment state, readable from inside requestAnimationFrame callbacks
+  // so a frame always paints the current values (never a stale closure).
+  const latestRef = useRef({ hasLocalEdits, transform, outputFormat, jpegQuality });
+  latestRef.current = { hasLocalEdits, transform, outputFormat, jpegQuality };
+
+  const frameSeqRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+
+  // Pre-decode both layers once. Repainting a cached layer is synchronous, so a
+  // drag frame can paint on the very next animation frame.
+  const subjectImageRef = useRef<HTMLImageElement | null>(null);
+  const backgroundImageRef = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let active = true;
+    preloadCompositeImages(result.subjectPngDataUrl, backgroundUrl)
+      .then(([subject, background]) => {
+        if (!active) return;
+        subjectImageRef.current = subject;
+        backgroundImageRef.current = background;
+      })
+      .catch(() => {
+        // Per-render loading inside renderClientCompositeBlob remains the fallback.
+      });
+    return () => {
+      active = false;
+    };
+  }, [result.subjectPngDataUrl, backgroundUrl]);
+
+  // Cleanup generated preview object URLs and any pending frame on unmount.
   useEffect(() => {
     return () => {
       if (liveBlobRef.current) URL.revokeObjectURL(liveBlobRef.current);
+      if (rafRef.current !== null) cancelFrame(rafRef.current);
     };
   }, []);
 
-  // Re-render client-side preview instantly whenever user tweaks sliders (ZERO API calls!)
-  useEffect(() => {
-    if (!hasLocalEdits) {
-      setLivePreviewUrl(result.compositeDataUrl);
-      return;
-    }
+  // Coalesce every slider change into a single paint per animation frame. This is
+  // what makes the preview update DURING dragging — a trailing debounce instead
+  // keeps getting cleared by each pointer move and only fires after release.
+  const schedulePreviewRender = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = scheduleFrame(() => {
+      rafRef.current = null;
+      const latest = latestRef.current;
+      if (!latest.hasLocalEdits) return;
 
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
+      const seq = (frameSeqRef.current += 1);
       renderClientCompositeBlob({
         subjectSrc: result.subjectPngDataUrl,
         backgroundSrc: backgroundUrl,
-        transform,
-        outputFormat,
-        jpegQuality,
+        subjectImage: subjectImageRef.current,
+        backgroundImage: backgroundImageRef.current,
+        transform: latest.transform,
+        outputFormat: latest.outputFormat,
+        jpegQuality: latest.jpegQuality,
         maxDimension: 1800,
       })
         .then((rendered) => {
-          if (cancelled) return;
+          // Skip a frame that has been superseded, or a reset that happened mid-render.
+          if (seq !== frameSeqRef.current || !latestRef.current.hasLocalEdits) return;
           const nextUrl = URL.createObjectURL(rendered.blob);
           if (liveBlobRef.current) URL.revokeObjectURL(liveBlobRef.current);
           liveBlobRef.current = nextUrl;
@@ -102,20 +148,23 @@ export function ReplaceBackgroundEditor({
         .catch(() => {
           // keep previous frame on transient error
         });
-    }, 35);
+    });
+  }, [result.subjectPngDataUrl, backgroundUrl]);
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+  // Repaint on every adjustment change; fall back to the server composite on reset.
+  useEffect(() => {
+    if (!hasLocalEdits) {
+      setLivePreviewUrl(result.compositeDataUrl);
+      return;
+    }
+    schedulePreviewRender();
   }, [
     hasLocalEdits,
     transform,
     outputFormat,
     jpegQuality,
     result.compositeDataUrl,
-    result.subjectPngDataUrl,
-    backgroundUrl,
+    schedulePreviewRender,
   ]);
 
   const updateTransform = (patch: Partial<CompositeTransform>) => {
