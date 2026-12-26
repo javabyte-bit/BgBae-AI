@@ -1,4 +1,8 @@
-import type { CompositeOutputFormat, CompositeTransform } from "./image-validation";
+import {
+  computeCompositeShadow,
+  type CompositeOutputFormat,
+  type CompositeTransform,
+} from "./image-validation";
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -32,6 +36,60 @@ export function preloadCompositeImages(
   return Promise.all([loadHtmlImage(subjectSrc), loadHtmlImage(backgroundSrc)]);
 }
 
+export interface SubjectGeometry {
+  canvasWidth: number;
+  canvasHeight: number;
+  drawWidth: number;
+  drawHeight: number;
+  centerX: number;
+  centerY: number;
+  rotationDeg: number;
+}
+
+/**
+ * Pure placement geometry for the foreground subject on the fixed background canvas.
+ * Single source of truth so the live preview and the export render identically, and
+ * so the slider-value → visual-change mapping is verifiable without a real canvas.
+ *
+ * - `scale` grows/shrinks the subject about its own centre (background untouched).
+ * - `offsetX`/`offsetY` are percentages of the canvas, moving the subject's centre.
+ * - `rotation` is degrees, clockwise positive (matches the canvas + Sharp).
+ */
+export function computeSubjectGeometry(params: {
+  backgroundWidth: number;
+  backgroundHeight: number;
+  subjectWidth: number;
+  subjectHeight: number;
+  transform: CompositeTransform;
+  maxDimension?: number;
+}): SubjectGeometry {
+  const maxDim = params.maxDimension ?? 2400;
+  const rawBgW = params.backgroundWidth || 1200;
+  const rawBgH = params.backgroundHeight || 900;
+  const bgScale = Math.min(1, maxDim / Math.max(rawBgW, rawBgH));
+  const canvasWidth = Math.max(1, Math.round(rawBgW * bgScale));
+  const canvasHeight = Math.max(1, Math.round(rawBgH * bgScale));
+
+  const rawSubW = params.subjectWidth || 1;
+  const rawSubH = params.subjectHeight || 1;
+  const baseFitScale = Math.min(canvasWidth / rawSubW, canvasHeight / rawSubH);
+  const drawWidth = Math.max(1, rawSubW * baseFitScale * params.transform.scale);
+  const drawHeight = Math.max(1, rawSubH * baseFitScale * params.transform.scale);
+
+  const centerX = canvasWidth / 2 + (params.transform.offsetX / 100) * canvasWidth;
+  const centerY = canvasHeight / 2 + (params.transform.offsetY / 100) * canvasHeight;
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    drawWidth,
+    drawHeight,
+    centerX,
+    centerY,
+    rotationDeg: params.transform.rotation,
+  };
+}
+
 /**
  * Renders an instant client-side composite using the exact same proportional math
  * as `src/lib/compositing.server.ts` so users can drag Size, Position, Rotation,
@@ -49,16 +107,19 @@ export async function renderClientCompositeBlob(
       : loadHtmlImage(options.backgroundSrc),
   ]);
 
-  const maxDim = options.maxDimension ?? 2400;
-  const rawBgW = bgImg.naturalWidth || 1200;
-  const rawBgH = bgImg.naturalHeight || 900;
-  const bgScale = Math.min(1, maxDim / Math.max(rawBgW, rawBgH));
-  const canvasW = Math.max(1, Math.round(rawBgW * bgScale));
-  const canvasH = Math.max(1, Math.round(rawBgH * bgScale));
+  const geo = computeSubjectGeometry({
+    backgroundWidth: bgImg.naturalWidth || 1200,
+    backgroundHeight: bgImg.naturalHeight || 900,
+    subjectWidth: subjectImg.naturalWidth || 1,
+    subjectHeight: subjectImg.naturalHeight || 1,
+    transform: options.transform,
+    ...(options.maxDimension !== undefined ? { maxDimension: options.maxDimension } : {}),
+  });
+  const { canvasWidth, canvasHeight, drawWidth, drawHeight, centerX, centerY } = geo;
 
   const canvas = document.createElement("canvas");
-  canvas.width = canvasW;
-  canvas.height = canvasH;
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Canvas 2D context is not available in this browser.");
@@ -69,23 +130,13 @@ export async function renderClientCompositeBlob(
 
   if (options.outputFormat === "jpeg") {
     ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
   } else {
-    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
   }
 
-  // Draw uploaded background
-  ctx.drawImage(bgImg, 0, 0, canvasW, canvasH);
-
-  // Proportional subject fit (matches server Sharp math)
-  const rawSubW = subjectImg.naturalWidth || 1;
-  const rawSubH = subjectImg.naturalHeight || 1;
-  const baseFitScale = Math.min(canvasW / rawSubW, canvasH / rawSubH);
-  const drawW = Math.max(1, rawSubW * baseFitScale * options.transform.scale);
-  const drawH = Math.max(1, rawSubH * baseFitScale * options.transform.scale);
-
-  const centerX = canvasW / 2 + (options.transform.offsetX / 100) * canvasW;
-  const centerY = canvasH / 2 + (options.transform.offsetY / 100) * canvasH;
+  // Draw the uploaded background at full canvas size — it is never transformed.
+  ctx.drawImage(bgImg, 0, 0, canvasWidth, canvasHeight);
 
   ctx.save();
   ctx.translate(centerX, centerY);
@@ -93,16 +144,24 @@ export async function renderClientCompositeBlob(
     ctx.rotate((options.transform.rotation * Math.PI) / 180);
   }
 
-  if (options.transform.shadowIntensity > 0) {
-    const blur = Math.max(4, Math.min(40, Math.min(canvasW, canvasH) * 0.025));
-    const opacity = (options.transform.shadowIntensity / 100) * 0.58;
-    ctx.shadowColor = `rgba(24, 18, 18, ${opacity.toFixed(3)})`;
-    ctx.shadowBlur = blur;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = Math.round(Math.min(canvasW, canvasH) * 0.014);
+  // Drop shadow derived from the subject's OWN alpha, so it always matches the
+  // rotated/scaled silhouette and sits behind the subject. Blur, offset and opacity
+  // all scale with the slider (shared model with the Sharp server) so the effect is
+  // clearly progressive. `restore()` clears these properties again afterwards.
+  const shadow = computeCompositeShadow(
+    canvasWidth,
+    canvasHeight,
+    options.transform.shadowIntensity,
+  );
+  if (shadow) {
+    ctx.shadowColor = shadow.color;
+    ctx.shadowBlur = shadow.blur;
+    ctx.shadowOffsetX = shadow.offsetX;
+    ctx.shadowOffsetY = shadow.offsetY;
   }
 
-  ctx.drawImage(subjectImg, -drawW / 2, -drawH / 2, drawW, drawH);
+  // Subject is drawn centred on its own centre, so scale and rotation both pivot there.
+  ctx.drawImage(subjectImg, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
   ctx.restore();
 
   const mimeType: "image/png" | "image/jpeg" =
@@ -117,5 +176,5 @@ export async function renderClientCompositeBlob(
     );
   });
 
-  return { blob, width: canvasW, height: canvasH, mimeType };
+  return { blob, width: canvasWidth, height: canvasHeight, mimeType };
 }

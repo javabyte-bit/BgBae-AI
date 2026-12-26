@@ -2,8 +2,8 @@ import { motion } from "framer-motion";
 import {
   CheckCircle2,
   Download,
+  ImagePlus,
   Loader2,
-  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -11,6 +11,17 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { preloadCompositeImages, renderClientCompositeBlob } from "@/lib/client-composite";
@@ -18,6 +29,7 @@ import {
   DEFAULT_COMPOSITE_TRANSFORM,
   formatBytes,
   sanitizeCompositeFilename,
+  validateImageFileMeta,
   type CompositeOutputFormat,
   type CompositeTransform,
 } from "@/lib/image-validation";
@@ -25,6 +37,13 @@ import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { BGBAE_EASE, BGBAE_SPRING } from "./motion";
 
 type EditorViewMode = "composite" | "compare" | "subject" | "background";
+
+// Preview render size. Small enough that each paint finishes well within a frame
+// (keeping drags smooth); the export path still re-renders at full resolution.
+const PREVIEW_MAX_DIMENSION = 1400;
+
+// Fixed JPEG encode quality for the JPEG download.
+const JPEG_QUALITY = 92;
 
 // requestAnimationFrame wrappers with a timer fallback for environments (jsdom)
 // where rAF is unavailable.
@@ -57,7 +76,6 @@ interface ReplaceBackgroundEditorProps {
   originalSubjectUrl: string;
   subjectFilename: string;
   backgroundUrl: string;
-  onProcessAgain: () => void;
   onResetAll: () => void;
 }
 
@@ -66,13 +84,10 @@ export function ReplaceBackgroundEditor({
   originalSubjectUrl,
   subjectFilename,
   backgroundUrl,
-  onProcessAgain,
   onResetAll,
 }: ReplaceBackgroundEditorProps) {
   const [viewMode, setViewMode] = useState<EditorViewMode>("composite");
   const [transform, setTransform] = useState<CompositeTransform>(DEFAULT_COMPOSITE_TRANSFORM);
-  const [outputFormat, setOutputFormat] = useState<CompositeOutputFormat>(result.outputFormat);
-  const [jpegQuality, setJpegQuality] = useState(92);
 
   // Use the real Sharp-rendered image until user adjusts controls locally
   const [hasLocalEdits, setHasLocalEdits] = useState(false);
@@ -80,33 +95,26 @@ export function ReplaceBackgroundEditor({
   const [livePreviewUrl, setLivePreviewUrl] = useState<string>(result.compositeDataUrl);
   const liveBlobRef = useRef<string | null>(null);
 
+  // A background chosen after the fact ("Change background"). It is composited
+  // entirely client-side against the already-removed subject PNG, so the AI
+  // removal step is never repeated and no credits are spent.
+  const [customBackgroundUrl, setCustomBackgroundUrl] = useState<string | null>(null);
+  const backgroundInputRef = useRef<HTMLInputElement | null>(null);
+  const activeBackgroundUrl = customBackgroundUrl ?? backgroundUrl;
+
   // Latest adjustment state, readable from inside requestAnimationFrame callbacks
   // so a frame always paints the current values (never a stale closure).
-  const latestRef = useRef({ hasLocalEdits, transform, outputFormat, jpegQuality });
-  latestRef.current = { hasLocalEdits, transform, outputFormat, jpegQuality };
+  const latestRef = useRef({ hasLocalEdits, transform });
+  latestRef.current = { hasLocalEdits, transform };
 
   const frameSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
   const rafRef = useRef<number | null>(null);
 
-  // Pre-decode both layers once. Repainting a cached layer is synchronous, so a
-  // drag frame can paint on the very next animation frame.
+  // Pre-decoded layers (populated by the preload effect further down) let a drag
+  // frame repaint synchronously instead of re-decoding both images every frame.
   const subjectImageRef = useRef<HTMLImageElement | null>(null);
   const backgroundImageRef = useRef<HTMLImageElement | null>(null);
-  useEffect(() => {
-    let active = true;
-    preloadCompositeImages(result.subjectPngDataUrl, backgroundUrl)
-      .then(([subject, background]) => {
-        if (!active) return;
-        subjectImageRef.current = subject;
-        backgroundImageRef.current = background;
-      })
-      .catch(() => {
-        // Per-render loading inside renderClientCompositeBlob remains the fallback.
-      });
-    return () => {
-      active = false;
-    };
-  }, [result.subjectPngDataUrl, backgroundUrl]);
 
   // Cleanup generated preview object URLs and any pending frame on unmount.
   useEffect(() => {
@@ -115,6 +123,13 @@ export function ReplaceBackgroundEditor({
       if (rafRef.current !== null) cancelFrame(rafRef.current);
     };
   }, []);
+
+  // Release the previous "change background" object URL when it is replaced/unmounted.
+  useEffect(() => {
+    return () => {
+      if (customBackgroundUrl) URL.revokeObjectURL(customBackgroundUrl);
+    };
+  }, [customBackgroundUrl]);
 
   // Coalesce every slider change into a single paint per animation frame. This is
   // what makes the preview update DURING dragging — a trailing debounce instead
@@ -129,27 +144,59 @@ export function ReplaceBackgroundEditor({
       const seq = (frameSeqRef.current += 1);
       renderClientCompositeBlob({
         subjectSrc: result.subjectPngDataUrl,
-        backgroundSrc: backgroundUrl,
+        backgroundSrc: activeBackgroundUrl,
         subjectImage: subjectImageRef.current,
         backgroundImage: backgroundImageRef.current,
         transform: latest.transform,
-        outputFormat: latest.outputFormat,
-        jpegQuality: latest.jpegQuality,
-        maxDimension: 1800,
+        outputFormat: "png",
+        jpegQuality: JPEG_QUALITY,
+        maxDimension: PREVIEW_MAX_DIMENSION,
       })
         .then((rendered) => {
-          // Skip a frame that has been superseded, or a reset that happened mid-render.
-          if (seq !== frameSeqRef.current || !latestRef.current.hasLocalEdits) return;
+          // Apply EVERY finished frame (in order) so the preview advances continuously
+          // while dragging. Only skip a frame older than one already on screen, or a
+          // frame finishing after a reset. Dropping "superseded" frames instead would
+          // stall the preview for the whole drag whenever a paint takes >1 frame.
+          if (!latestRef.current.hasLocalEdits) return;
+          if (seq <= appliedSeqRef.current) return;
+          appliedSeqRef.current = seq;
           const nextUrl = URL.createObjectURL(rendered.blob);
-          if (liveBlobRef.current) URL.revokeObjectURL(liveBlobRef.current);
+          const prevUrl = liveBlobRef.current;
           liveBlobRef.current = nextUrl;
           setLivePreviewUrl(nextUrl);
+          // Revoke the previous URL a beat later so the <img> never points at a
+          // freshly-revoked blob mid-swap.
+          if (prevUrl) window.setTimeout(() => URL.revokeObjectURL(prevUrl), 1000);
         })
         .catch(() => {
           // keep previous frame on transient error
         });
     });
-  }, [result.subjectPngDataUrl, backgroundUrl]);
+  }, [result.subjectPngDataUrl, activeBackgroundUrl]);
+
+  // Pre-decode both layers whenever the subject or background changes, then repaint.
+  // Clearing the cached layers first is essential: a render that runs *during* the
+  // load (e.g. right after "Change background") must fall back to the NEW `backgroundSrc`
+  // instead of reusing the stale cached image. Repainting on completion also makes the
+  // fresh background appear even if no slider is touched afterwards.
+  useEffect(() => {
+    let active = true;
+    subjectImageRef.current = null;
+    backgroundImageRef.current = null;
+    preloadCompositeImages(result.subjectPngDataUrl, activeBackgroundUrl)
+      .then(([subject, background]) => {
+        if (!active) return;
+        subjectImageRef.current = subject;
+        backgroundImageRef.current = background;
+        if (latestRef.current.hasLocalEdits) schedulePreviewRender();
+      })
+      .catch(() => {
+        // Per-render loading inside renderClientCompositeBlob remains the fallback.
+      });
+    return () => {
+      active = false;
+    };
+  }, [result.subjectPngDataUrl, activeBackgroundUrl, schedulePreviewRender]);
 
   // Repaint on every adjustment change; fall back to the server composite on reset.
   useEffect(() => {
@@ -158,14 +205,7 @@ export function ReplaceBackgroundEditor({
       return;
     }
     schedulePreviewRender();
-  }, [
-    hasLocalEdits,
-    transform,
-    outputFormat,
-    jpegQuality,
-    result.compositeDataUrl,
-    schedulePreviewRender,
-  ]);
+  }, [hasLocalEdits, transform, result.compositeDataUrl, schedulePreviewRender]);
 
   const updateTransform = (patch: Partial<CompositeTransform>) => {
     setHasLocalEdits(true);
@@ -174,19 +214,35 @@ export function ReplaceBackgroundEditor({
 
   const handleResetAdjustments = () => {
     setTransform(DEFAULT_COMPOSITE_TRANSFORM);
-    setOutputFormat(result.outputFormat);
-    setJpegQuality(92);
-    setHasLocalEdits(false);
-    setLivePreviewUrl(result.compositeDataUrl);
-    toast.info("Position and adjustments reset to Sharp default.");
+    if (customBackgroundUrl) {
+      // Keep rendering client-side so the chosen background is retained.
+      setHasLocalEdits(true);
+    } else {
+      setHasLocalEdits(false);
+      setLivePreviewUrl(result.compositeDataUrl);
+    }
+    toast.info("Position and adjustments reset to default.");
   };
 
-  const handleDownload = async () => {
+  // Swap in a different background without re-running AI removal (no credits).
+  const handleBackgroundFile = (file: File) => {
+    const check = validateImageFileMeta({ name: file.name, size: file.size, type: file.type });
+    if (!check.ok) {
+      toast.error(check.message);
+      return;
+    }
+    setCustomBackgroundUrl(URL.createObjectURL(file));
+    setHasLocalEdits(true);
+    toast.success("New background applied — no extra credits used.");
+  };
+
+  const handleDownload = async (format: CompositeOutputFormat) => {
     setExporting(true);
     try {
-      const targetName = sanitizeCompositeFilename(subjectFilename, outputFormat);
+      const targetName = sanitizeCompositeFilename(subjectFilename, format);
+      const usingServerComposite = !hasLocalEdits && customBackgroundUrl === null;
 
-      if (!hasLocalEdits && outputFormat === result.outputFormat) {
+      if (usingServerComposite && format === result.outputFormat) {
         const a = document.createElement("a");
         a.href = result.compositeDataUrl;
         a.download = targetName;
@@ -199,10 +255,12 @@ export function ReplaceBackgroundEditor({
 
       const rendered = await renderClientCompositeBlob({
         subjectSrc: result.subjectPngDataUrl,
-        backgroundSrc: backgroundUrl,
+        backgroundSrc: activeBackgroundUrl,
+        subjectImage: subjectImageRef.current,
+        backgroundImage: backgroundImageRef.current,
         transform,
-        outputFormat,
-        jpegQuality,
+        outputFormat: format,
+        jpegQuality: JPEG_QUALITY,
         maxDimension: Math.min(4096, Math.max(result.width, result.height)),
       });
 
@@ -229,6 +287,20 @@ export function ReplaceBackgroundEditor({
       transition={{ duration: 0.62, ease: BGBAE_EASE }}
       className="space-y-5"
     >
+      {/* Hidden picker used by the "Change background" action */}
+      <input
+        ref={backgroundInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        className="sr-only"
+        aria-label="Choose a new background image"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleBackgroundFile(file);
+          e.target.value = "";
+        }}
+      />
+
       {/* Top view switcher */}
       <div className="flex flex-col gap-3 rounded-2xl border border-border bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-1 rounded-xl bg-muted p-1">
@@ -301,7 +373,7 @@ export function ReplaceBackgroundEditor({
           {viewMode === "background" && (
             <div className="aspect-[4/3] max-h-[500px] w-full overflow-hidden rounded-xl bg-muted/40 flex items-center justify-center">
               <img
-                src={backgroundUrl}
+                src={activeBackgroundUrl}
                 alt="Uploaded new background"
                 className="h-full w-full object-contain"
               />
@@ -436,54 +508,6 @@ export function ReplaceBackgroundEditor({
                 />
               </div>
             </div>
-
-            {/* Output Format */}
-            <div className="border-t border-border pt-3.5 space-y-2.5">
-              <p className="text-xs font-bold text-foreground">Download format</p>
-              <div className="grid grid-cols-2 gap-2">
-                {(["png", "jpeg"] as const).map((fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => {
-                      setOutputFormat(fmt);
-                      if (fmt !== result.outputFormat) setHasLocalEdits(true);
-                    }}
-                    className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
-                      outputFormat === fmt
-                        ? "border-coral bg-muted text-coral"
-                        : "border-border bg-white text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {fmt === "png" ? "PNG (Lossless)" : "JPEG (Smaller)"}
-                  </button>
-                ))}
-              </div>
-
-              {outputFormat === "jpeg" && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex justify-between text-[11px]">
-                    <label htmlFor="slider-quality" className="font-medium text-muted-foreground">
-                      JPEG quality
-                    </label>
-                    <span className="font-semibold text-foreground">{jpegQuality}%</span>
-                  </div>
-                  <Slider
-                    id="slider-quality"
-                    min={60}
-                    max={100}
-                    step={1}
-                    value={[jpegQuality]}
-                    onValueChange={([val]) => {
-                      if (val !== undefined) {
-                        setHasLocalEdits(true);
-                        setJpegQuality(val);
-                      }
-                    }}
-                  />
-                </div>
-              )}
-            </div>
           </div>
 
           <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -513,19 +537,43 @@ export function ReplaceBackgroundEditor({
           <Button
             type="button"
             variant="outline"
-            onClick={onProcessAgain}
+            onClick={() => backgroundInputRef.current?.click()}
             className="h-11 rounded-xl"
           >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Process again
+            <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            Change background
           </Button>
-          <Button type="button" variant="ghost" onClick={onResetAll} className="h-11 rounded-xl">
-            Reset all
-          </Button>
+
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="ghost" className="h-11 rounded-xl">
+                Reset all
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Start over?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This clears your subject, your background, and all position &amp; style
+                  adjustments, and returns you to the upload screen. This cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep editing</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={onResetAll}
+                  className="bg-brand-gradient text-white border-0"
+                >
+                  Start over
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
           <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} transition={BGBAE_SPRING}>
             <Button
               type="button"
-              onClick={handleDownload}
+              onClick={() => handleDownload("png")}
               disabled={exporting}
               className="h-11 rounded-xl bg-brand-gradient px-6 text-sm font-semibold text-white border-0 shadow-[0_12px_28px_-12px_rgba(227,82,82,0.55)] hover:opacity-95"
             >
@@ -534,9 +582,24 @@ export function ReplaceBackgroundEditor({
               ) : (
                 <Download className="h-4 w-4" aria-hidden="true" />
               )}
-              Download {outputFormat === "jpeg" ? "JPG" : "PNG"}
+              Download PNG
             </Button>
           </motion.div>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleDownload("jpeg")}
+            disabled={exporting}
+            className="h-11 rounded-xl"
+          >
+            {exporting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-4 w-4" aria-hidden="true" />
+            )}
+            Download JPG
+          </Button>
         </div>
       </div>
     </motion.div>

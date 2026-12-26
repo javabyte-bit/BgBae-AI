@@ -178,4 +178,43 @@ describe("Sharp server-side compositing engine", () => {
       }),
     ).rejects.toBeInstanceOf(CompositingError);
   });
+
+  it("actually darkens the pixels beneath the subject as shadow intensity rises", async () => {
+    const subject = await makeSubjectPng();
+    const bg = await makeBackgroundImage("png", 1);
+
+    // Mean luminance of a band just below the subject square — only the drop shadow
+    // (not the opaque subject) can fall there, so any change is real rendered shadow.
+    const shadowBandLuminance = async (shadowIntensity: number): Promise<number> => {
+      const result = await compositeSubjectOnBackground({
+        subjectPngBytes: subject,
+        backgroundBytes: bg,
+        outputFormat: "png",
+        transform: { scale: 1, offsetX: 0, offsetY: 0, rotation: 0, shadowIntensity },
+      });
+      const { data, info } = await sharp(result.bytes).raw().toBuffer({ resolveWithObject: true });
+      let sum = 0;
+      let count = 0;
+      for (let y = 212; y < 222; y += 1) {
+        for (let x = 160; x < 240; x += 1) {
+          const idx = (y * info.width + x) * info.channels;
+          sum += 0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!;
+          count += 1;
+        }
+      }
+      return sum / count;
+    };
+
+    const none = await shadowBandLuminance(0);
+    const subtle = await shadowBandLuminance(25);
+    const visible = await shadowBandLuminance(50);
+    const strong = await shadowBandLuminance(75);
+    const strongest = await shadowBandLuminance(100);
+
+    // 0% leaves the raw background; every higher level measurably darkens it further.
+    expect(subtle).toBeLessThan(none - 5);
+    expect(visible).toBeLessThan(subtle - 5);
+    expect(strong).toBeLessThan(visible - 5);
+    expect(strongest).toBeLessThan(strong - 5);
+  });
 });

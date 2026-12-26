@@ -1338,7 +1338,6 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
                           originalSubjectUrl={subjectAsset.previewUrl}
                           subjectFilename={subjectAsset.file.name}
                           backgroundUrl={backgroundAsset.previewUrl}
-                          onProcessAgain={handleReplaceBackground}
                           onResetAll={handleResetReplace}
                         />
                       )}

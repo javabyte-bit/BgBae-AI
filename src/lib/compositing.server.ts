@@ -10,6 +10,8 @@
 
 import {
   clampCompositeTransform,
+  COMPOSITE_SHADOW_RGB,
+  computeCompositeShadow,
   type CompositeOutputFormat,
   type CompositeTransform,
 } from "./image-validation";
@@ -282,18 +284,22 @@ export async function compositeSubjectOnBackground(
 
     const compositeLayers: Array<{ input: Buffer; left: number; top: number }> = [];
 
-    // 5. Optional soft drop shadow built directly from subject alpha channel
-    if (transform.shadowIntensity > 0) {
-      const blurSigma = Math.max(4, Math.min(28, Math.round(Math.min(canvasWidth, canvasHeight) * 0.018)));
-      const pad = blurSigma * 3;
+    // 5. Optional soft drop shadow built directly from subject alpha channel.
+    //    Uses the SAME intensity model as the client preview/export so both agree.
+    const shadow = computeCompositeShadow(canvasWidth, canvasHeight, transform.shadowIntensity);
+    if (shadow) {
+      // Canvas `shadowBlur` ≈ 2× the Gaussian sigma Sharp's `.blur()` expects.
+      const blurSigma = Math.max(1, Math.min(48, Math.round(shadow.blur / 2)));
+      // Pad by the blur reach plus the vertical offset so the offset shadow is never
+      // cropped by its own layer bounds before the final canvas clip.
+      const pad = Math.ceil(blurSigma * 3 + Math.abs(shadow.offsetY));
       const alphaChannel = await sharp(transformedSubject.data)
         .ensureAlpha()
         .extractChannel("alpha")
         .toBuffer();
 
-      const opacityFactor = (transform.shadowIntensity / 100) * 0.58;
       const dimmedAlpha = await sharp(alphaChannel)
-        .linear(opacityFactor, 0)
+        .linear(shadow.opacity, 0)
         .extend({
           top: pad,
           bottom: pad,
@@ -307,26 +313,25 @@ export async function compositeSubjectOnBackground(
       const shadowWidth = subW + pad * 2;
       const shadowHeight = subH + pad * 2;
 
-      const blackRgb = await sharp({
+      const shadowRgb = await sharp({
         create: {
           width: shadowWidth,
           height: shadowHeight,
           channels: 3,
-          background: { r: 24, g: 18, b: 18 },
+          background: { ...COMPOSITE_SHADOW_RGB },
         },
       })
         .joinChannel(dimmedAlpha)
         .png()
         .toBuffer();
 
-      const shadowOffsetY = Math.round(Math.min(canvasWidth, canvasHeight) * 0.014);
       const clippedShadow = await clipLayerToCanvas(
         sharp,
-        blackRgb,
+        shadowRgb,
         canvasWidth,
         canvasHeight,
         desiredLeft - pad,
-        desiredTop - pad + shadowOffsetY,
+        desiredTop - pad + shadow.offsetY,
       );
       if (clippedShadow) compositeLayers.push(clippedShadow);
     }

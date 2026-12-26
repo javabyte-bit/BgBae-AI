@@ -3,12 +3,19 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 // The real renderer needs a browser canvas; we only assert that the editor wires
 // every slider into a client-side re-render (no API calls) with the right transform.
-const renderSpy = vi.fn();
+// `renderSpy` records the compositor options; `preload` can be paused to simulate the
+// window between swapping a background and that image finishing its decode.
+const mocks = vi.hoisted(() => ({
+  renderSpy: vi.fn(),
+  preload: vi.fn(() => Promise.resolve([{}, {}])),
+}));
 
 vi.mock("@/lib/client-composite", () => ({
-  renderClientCompositeBlob: (...args: unknown[]) => renderSpy(...args),
-  preloadCompositeImages: () => Promise.resolve([{}, {}]),
+  renderClientCompositeBlob: (...args: unknown[]) => mocks.renderSpy(...args),
+  preloadCompositeImages: () => mocks.preload(),
 }));
+
+const renderSpy = mocks.renderSpy;
 
 import {
   ReplaceBackgroundEditor,
@@ -56,6 +63,8 @@ beforeEach(() => {
     height: 10,
     mimeType: "image/png",
   });
+  mocks.preload.mockReset();
+  mocks.preload.mockImplementation(() => Promise.resolve([{}, {}]));
 });
 
 afterEach(() => {
@@ -63,15 +72,14 @@ afterEach(() => {
   revokeObjectURL.mockClear();
 });
 
-function renderEditor() {
+function renderEditor(props: { onResetAll?: () => void } = {}) {
   return render(
     <ReplaceBackgroundEditor
       result={RESULT}
       originalSubjectUrl="blob:original-subject"
       subjectFilename="subject.jpg"
       backgroundUrl="blob:new-background"
-      onProcessAgain={() => {}}
-      onResetAll={() => {}}
+      onResetAll={props.onResetAll ?? (() => {})}
     />,
   );
 }
@@ -115,7 +123,9 @@ describe("ReplaceBackgroundEditor live editing", () => {
 
     // The latest call must carry the combined transform of all five sliders,
     // computed entirely client-side against the isolated subject + background.
-    const lastCall = renderSpy.mock.calls.at(-1)?.[0] as { transform: typeof DEFAULT_COMPOSITE_TRANSFORM };
+    const lastCall = renderSpy.mock.calls.at(-1)?.[0] as {
+      transform: typeof DEFAULT_COMPOSITE_TRANSFORM;
+    };
     expect(lastCall.transform).toEqual({
       scale: 0.79,
       offsetX: 1,
@@ -169,10 +179,108 @@ describe("ReplaceBackgroundEditor live editing", () => {
     await waitFor(() => expect(previewImg().src).toBe(RESULT.compositeDataUrl));
 
     // Defaults are restored (labels reflect DEFAULT_COMPOSITE_TRANSFORM).
-    expect(screen.getByText(`${Math.round(DEFAULT_COMPOSITE_TRANSFORM.scale * 100)}%`)).toBeInTheDocument();
-    expect(screen.getByText(`${DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity}%`)).toBeInTheDocument();
+    expect(
+      screen.getByText(`${Math.round(DEFAULT_COMPOSITE_TRANSFORM.scale * 100)}%`),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`${DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity}%`),
+    ).toBeInTheDocument();
 
     // No further client render is triggered once we're back on the server composite.
     expect(renderSpy).not.toHaveBeenCalled();
+  });
+
+  it("composites a newly chosen background client-side (no API call, subject preserved)", async () => {
+    renderEditor();
+
+    const input = screen.getByLabelText("Choose a new background image") as HTMLInputElement;
+    const file = new File(["x"], "new-bg.png", { type: "image/png" });
+
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
+
+    const call = renderSpy.mock.calls.at(-1)?.[0] as {
+      backgroundSrc: string;
+      subjectSrc: string;
+    };
+    // The new background blob is used; the original background URL is not.
+    expect(call.backgroundSrc).toBe("blob:mock-1");
+    expect(call.backgroundSrc).not.toBe("blob:new-background");
+    // The already-removed subject is reused (no AI removal repeated).
+    expect(call.subjectSrc).toBe(RESULT.subjectPngDataUrl);
+  });
+
+  it("Reset all requires confirmation before it clears the workspace", async () => {
+    const onResetAll = vi.fn();
+    renderEditor({ onResetAll });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
+
+    const confirm = await screen.findByRole("button", { name: "Start over" });
+    expect(onResetAll).not.toHaveBeenCalled();
+
+    fireEvent.click(confirm);
+    await waitFor(() => expect(onResetAll).toHaveBeenCalledTimes(1));
+  });
+
+  it("Download PNG uses the server composite when unedited; Download JPG re-renders client-side", async () => {
+    renderEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "Download PNG" }));
+    // Unedited PNG download reuses the server composite — no client render needed.
+    expect(renderSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Download JPG" }));
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
+    const call = renderSpy.mock.calls.at(-1)?.[0] as { outputFormat: string };
+    expect(call.outputFormat).toBe("jpeg");
+  });
+
+  it("does not reuse a stale cached layer when the background is swapped", async () => {
+    // First preload (mount) resolves so the original layers ARE cached — the normal
+    // steady state. The second preload (after the swap) is held pending so we can
+    // inspect the repaint that happens BEFORE the new background has decoded.
+    let preloadCalls = 0;
+    let releasePreload: (value: [unknown, unknown]) => void = () => {};
+    mocks.preload.mockReset();
+    mocks.preload.mockImplementation(() => {
+      preloadCalls += 1;
+      if (preloadCalls === 1) return Promise.resolve([{ mount: true }, { mount: true }]);
+      return new Promise<[unknown, unknown]>((resolve) => {
+        releasePreload = resolve;
+      });
+    });
+
+    renderEditor();
+    await act(async () => {}); // flush the mount preload so the layers are cached
+
+    const input = screen.getByLabelText("Choose a new background image") as HTMLInputElement;
+    const file = new File(["x"], "new-bg.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
+    const immediate = renderSpy.mock.calls.at(-1)?.[0] as {
+      backgroundSrc: string;
+      backgroundImage: unknown;
+    };
+    // The swap renders against the NEW src and must NOT fall back to the old cached image
+    // (which would still be `{ mount: true }`), otherwise the preview and downloads would
+    // keep showing the previous background.
+    expect(immediate.backgroundSrc).toBe("blob:mock-1");
+    expect(immediate.backgroundImage).toBeNull();
+
+    // Once decoding completes the fresh layer is cached and another repaint is queued.
+    const before = renderSpy.mock.calls.length;
+    await act(async () => {
+      releasePreload([{ decoded: true }, { decoded: true }]);
+    });
+    await waitFor(() => expect(renderSpy.mock.calls.length).toBeGreaterThan(before));
+    const after = renderSpy.mock.calls.at(-1)?.[0] as { backgroundImage: unknown };
+    expect(after.backgroundImage).toEqual({ decoded: true });
   });
 });

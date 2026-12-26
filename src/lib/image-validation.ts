@@ -189,6 +189,57 @@ export function clampCompositeTransform(
   };
 }
 
+/** Neutral dark tint used for the drop shadow (a hint of warmth reads more natural). */
+export const COMPOSITE_SHADOW_RGB = { r: 18, g: 14, b: 14 } as const;
+
+export interface CompositeShadowParams {
+  /** Canvas `shadowBlur` in device pixels (≈ 2× the Gaussian sigma Sharp expects). */
+  blur: number;
+  offsetX: number;
+  offsetY: number;
+  /** Peak shadow alpha, 0–1. */
+  opacity: number;
+  /** Ready-to-use `rgba(...)` fill with the opacity already applied. */
+  color: string;
+}
+
+/**
+ * Single source of truth for the foreground drop shadow so the live preview, the
+ * PNG/JPEG export, and the Sharp server render all look identical at a given intensity.
+ *
+ * Blur, offset AND opacity all scale with intensity — increasing only the opacity
+ * (or only the blur) produces a shadow that is either invisible next to the opaque
+ * subject or an artificial blur smear. Returns `null` at 0% so no shadow is drawn.
+ */
+export function computeCompositeShadow(
+  canvasWidth: number,
+  canvasHeight: number,
+  shadowIntensity: number,
+): CompositeShadowParams | null {
+  const safeIntensity = Number.isFinite(shadowIntensity) ? shadowIntensity : 0;
+  const s = Math.max(0, Math.min(100, safeIntensity)) / 100;
+  if (s <= 0) return null;
+
+  const ref = Math.max(1, Math.min(canvasWidth || 1, canvasHeight || 1));
+
+  // Soft and tight when subtle, larger and darker as intensity rises (capped so it
+  // never turns into a shapeless smear or clips excessively at the canvas edges).
+  const blur = Math.max(2, Math.min(ref * 0.12, ref * (0.01 + 0.045 * s)));
+  const offsetY = Math.round(ref * (0.004 + 0.028 * s));
+  // Gently concave curve: 25% is a soft-but-present shadow, 100% reads clearly
+  // strong. A steeper (exponent > 1) curve made the low end vanish against the
+  // opaque subject, which is exactly why the slider felt unresponsive.
+  const opacity = Math.max(0, Math.min(0.68, 0.62 * Math.pow(s, 0.75)));
+
+  return {
+    blur,
+    offsetX: 0,
+    offsetY,
+    opacity,
+    color: `rgba(${COMPOSITE_SHADOW_RGB.r}, ${COMPOSITE_SHADOW_RGB.g}, ${COMPOSITE_SHADOW_RGB.b}, ${opacity.toFixed(3)})`,
+  };
+}
+
 export function parseCompositeTransformFromFormData(formData: FormData): CompositeTransform {
   const num = (key: string): number | undefined => {
     const raw = formData.get(key);
