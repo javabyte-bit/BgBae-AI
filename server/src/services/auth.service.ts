@@ -90,7 +90,7 @@ async function issueSession(
 }
 
 /** Issues a fresh single-use verification link, invalidating older ones. */
-async function issueEmailVerification(user: UserLike): Promise<void> {
+async function issueEmailVerification(user: UserLike): Promise<boolean> {
   await VerificationToken.deleteMany({
     userId: user._id,
     type: "email_verification",
@@ -106,13 +106,24 @@ async function issueEmailVerification(user: UserLike): Promise<void> {
     expiresAt: expiryFromNow(EMAIL_VERIFICATION_TTL),
   });
 
-  await sendVerificationEmail({ to: user.email, name: user.name, token });
+  // A broken or misconfigured mail provider must never fail the caller: the
+  // token is already persisted, so the member can request a fresh link later.
+  try {
+    return await sendVerificationEmail({ to: user.email, name: user.name, token });
+  } catch (error) {
+    console.warn(
+      "[bgbae-api] Verification email could not be sent; the account is still usable. " +
+        "Check RESEND_API_KEY and EMAIL_FROM (EMAIL_FROM must use a verified sending domain).",
+      error instanceof Error ? error.message : error,
+    );
+    return false;
+  }
 }
 
 export async function registerUser(
   input: { name: string; email: string; password: string },
   meta: SessionMeta,
-): Promise<{ user: PublicUser; tokens: SessionTokens }> {
+): Promise<{ user: PublicUser; tokens: SessionTokens; verificationEmailAccepted: boolean }> {
   const email = input.email.trim().toLowerCase();
 
   const existing = await User.findOne({ email }).select("_id").lean();
@@ -135,7 +146,7 @@ export async function registerUser(
   }
 
   await ensureUserCredits(String(user._id));
-  await issueEmailVerification(user);
+  const verificationEmailAccepted = await issueEmailVerification(user);
 
   const tokens = await issueSession(
     String(user._id),
@@ -143,7 +154,7 @@ export async function registerUser(
     meta,
   );
 
-  return { user: toPublicUser(user), tokens };
+  return { user: toPublicUser(user), tokens, verificationEmailAccepted };
 }
 
 export async function loginUser(
@@ -319,7 +330,18 @@ export async function requestPasswordReset(email: string): Promise<void> {
     expiresAt: expiryFromNow(PASSWORD_RESET_TTL),
   });
 
-  await sendPasswordResetEmail({ to: user.email, name: user.name, token });
+  // The endpoint always answers identically (see auth routes), so a mail
+  // provider failure is logged instead of surfaced — this keeps the response
+  // identical for known and unknown addresses.
+  try {
+    await sendPasswordResetEmail({ to: user.email, name: user.name, token });
+  } catch (error) {
+    console.warn(
+      "[bgbae-api] Password reset email could not be sent. " +
+        "Check RESEND_API_KEY and EMAIL_FROM (EMAIL_FROM must use a verified sending domain).",
+      error instanceof Error ? error.message : error,
+    );
+  }
 }
 
 export async function resetPassword(rawToken: string, newPassword: string): Promise<void> {
@@ -354,4 +376,24 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
 export async function getUserById(userId: string): Promise<PublicUser | null> {
   const user = await User.findById(userId).lean();
   return user ? toPublicUser(user) : null;
+}
+
+/** Creates an existing-format session for a provider-authenticated user. */
+export async function issueSocialSession(
+  userId: string,
+  meta: SessionMeta,
+): Promise<{ user: PublicUser; tokens: SessionTokens }> {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new UnauthorizedError("Your account is no longer available.", "ACCOUNT_NOT_FOUND");
+  }
+
+  await ensureUserCredits(String(user._id));
+  const tokens = await issueSession(
+    String(user._id),
+    { email: user.email, role: user.role as UserRole },
+    meta,
+  );
+
+  return { user: toPublicUser(user), tokens };
 }

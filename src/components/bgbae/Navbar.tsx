@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Menu, Sparkles, UserRound, X } from "lucide-react";
+import { ArrowRight, Link2, Menu, Sparkles, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ interface NavbarProps {
   onOpenAuth: () => void;
   onSignOut: () => void;
   onGetStarted: () => void;
+  onLinkProvider: (provider: "google" | "github") => void;
 }
 
 const NAV_LINKS = [
@@ -25,9 +26,10 @@ const NAV_LINKS = [
   { label: "Pricing", href: "#pricing" },
 ];
 
-export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted }: NavbarProps) {
+export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted, onLinkProvider }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 18);
@@ -74,7 +76,7 @@ export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted }: NavbarProp
         {/* Desktop CTAs */}
         <div className="hidden md:flex items-center gap-2.5">
           {user ? (
-            <div className="flex items-center gap-2 rounded-full border border-border bg-white pl-1.5 pr-3 py-1 shadow-xs">
+            <div className="relative flex items-center gap-2 rounded-full border border-border bg-white pl-1.5 pr-3 py-1 shadow-xs">
               {user.image ? (
                 <img
                   src={user.image}
@@ -91,11 +93,38 @@ export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted }: NavbarProp
               </span>
               <button
                 type="button"
+                aria-expanded={linkOpen}
+                onClick={() => setLinkOpen((value) => !value)}
+                className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-coral transition-colors cursor-pointer"
+              >
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Connect
+              </button>
+              <button
+                type="button"
                 onClick={onSignOut}
                 className="ml-1 text-xs font-medium text-muted-foreground hover:text-coral transition-colors cursor-pointer"
               >
                 Sign out
               </button>
+              {linkOpen && (
+                <div className="absolute right-0 top-full z-20 mt-2 w-44 rounded-xl border border-border bg-white p-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => onLinkProvider("google")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted"
+                  >
+                    Connect Google
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLinkProvider("github")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted"
+                  >
+                    Connect GitHub
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <Button
@@ -155,17 +184,37 @@ export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted }: NavbarProp
               ))}
               <div className="mt-3 flex flex-col gap-2.5 border-t border-border pt-4">
                 {user ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setMobileOpen(false);
-                      onSignOut();
-                    }}
-                    className="h-11 w-full rounded-xl font-semibold"
-                  >
-                    Sign out ({user.name ?? user.email ?? "Account"})
-                  </Button>
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => onLinkProvider("google")}
+                        className="h-10 rounded-xl text-xs font-semibold"
+                      >
+                        Connect Google
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => onLinkProvider("github")}
+                        className="h-10 rounded-xl text-xs font-semibold"
+                      >
+                        Connect GitHub
+                      </Button>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onSignOut();
+                      }}
+                      className="h-11 w-full rounded-xl font-semibold"
+                    >
+                      Sign out ({user.name ?? user.email ?? "Account"})
+                    </Button>
+                  </>
                 ) : (
                   <Button
                     type="button"

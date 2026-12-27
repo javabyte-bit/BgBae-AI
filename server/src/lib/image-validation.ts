@@ -160,6 +160,16 @@ export interface CompositeTransform {
   rotation: number;
   /** Soft drop shadow intensity (0 to 100). */
   shadowIntensity: number;
+  /** Drop shadow blur softness (0 crisp to 100 very soft). */
+  shadowBlur: number;
+  /** Foreground RGB brightness shift (-100 darker to 100 brighter). Alpha untouched. */
+  brightness: number;
+  /** Foreground RGB contrast shift (-100 flat to 100 punchy). Alpha untouched. */
+  contrast: number;
+  /** Foreground RGB tint/tone shift (-100 green to 100 magenta). Alpha untouched. */
+  tone: number;
+  /** Foreground RGB color temperature (-100 cool blue to 100 warm amber). Alpha untouched. */
+  warmth: number;
 }
 
 export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
@@ -168,7 +178,99 @@ export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
   offsetY: 0,
   rotation: 0,
   shadowIntensity: 28,
+  shadowBlur: 35,
+  brightness: 0,
+  contrast: 0,
+  tone: 0,
+  warmth: 0,
 };
+
+export interface ColorAdjustments {
+  brightness: number;
+  contrast: number;
+  tone: number;
+  warmth: number;
+}
+
+/**
+ * In-place RGB brightness, contrast, tone (tint), and warmth (temperature) for
+ * RGBA pixel buffers. Mirrors `src/lib/image-validation.ts` identically.
+ */
+export function applyColorAdjustmentsToPixels(
+  data: Uint8ClampedArray | Uint8Array,
+  adjustments: Partial<ColorAdjustments>,
+): void {
+  const bRaw = adjustments.brightness ?? 0;
+  const cRaw = adjustments.contrast ?? 0;
+  const tRaw = adjustments.tone ?? 0;
+  const wRaw = adjustments.warmth ?? 0;
+
+  const b = (Number.isFinite(bRaw) ? Math.max(-100, Math.min(100, bRaw)) : 0) * 2.55;
+  const c = Number.isFinite(cRaw) ? Math.max(-100, Math.min(100, cRaw)) : 0;
+  const t = (Number.isFinite(tRaw) ? Math.max(-100, Math.min(100, tRaw)) : 0) / 100;
+  const w = (Number.isFinite(wRaw) ? Math.max(-100, Math.min(100, wRaw)) : 0) / 100;
+
+  if (b === 0 && c === 0 && t === 0 && w === 0) return;
+
+  const factor = 1 + c / 100;
+  const rShift = b + w * 40 + t * 26;
+  const gShift = b + w * 10 - t * 32;
+  const bShift = b - w * 45 + t * 26;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    data[i] = Math.max(0, Math.min(255, (data[i]! - 128) * factor + 128 + rShift));
+    data[i + 1] = Math.max(0, Math.min(255, (data[i + 1]! - 128) * factor + 128 + gShift));
+    data[i + 2] = Math.max(0, Math.min(255, (data[i + 2]! - 128) * factor + 128 + bShift));
+  }
+}
+
+export const COMPOSITE_SHADOW_RGB = { r: 18, g: 14, b: 14 } as const;
+
+export interface CompositeShadowParams {
+  blur: number;
+  offsetX: number;
+  offsetY: number;
+  opacity: number;
+  color: string;
+}
+
+export function computeCompositeShadow(
+  canvasWidth: number,
+  canvasHeight: number,
+  shadowIntensity: number,
+  shadowBlur?: number,
+): CompositeShadowParams | null {
+  const safeIntensity = Number.isFinite(shadowIntensity) ? shadowIntensity : 0;
+  const s = Math.max(0, Math.min(100, safeIntensity)) / 100;
+  if (s <= 0) return null;
+
+  const ref = Math.max(1, Math.min(canvasWidth || 1, canvasHeight || 1));
+
+  let blur: number;
+  let offsetY: number;
+  if (shadowBlur !== undefined) {
+    const safeBlur = Number.isFinite(shadowBlur)
+      ? shadowBlur
+      : DEFAULT_COMPOSITE_TRANSFORM.shadowBlur;
+    const b = Math.max(0, Math.min(100, safeBlur)) / 100;
+    blur = b <= 0 ? 0 : Math.max(1, Math.min(ref * 0.14, ref * (0.004 + 0.086 * b)));
+    offsetY = Math.round(ref * (0.004 + 0.022 * s + 0.008 * b));
+  } else {
+    blur = Math.max(2, Math.min(ref * 0.12, ref * (0.01 + 0.045 * s)));
+    offsetY = Math.round(ref * (0.004 + 0.028 * s));
+  }
+
+  const opacity = Math.max(0, Math.min(0.68, 0.62 * Math.pow(s, 0.75)));
+
+  return {
+    blur,
+    offsetX: 0,
+    offsetY,
+    opacity,
+    color: `rgba(${COMPOSITE_SHADOW_RGB.r}, ${COMPOSITE_SHADOW_RGB.g}, ${COMPOSITE_SHADOW_RGB.b}, ${opacity.toFixed(3)})`,
+  };
+}
 
 function clampNumber(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -209,6 +311,36 @@ export function clampCompositeTransform(
       100,
       DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
     ),
+    shadowBlur: clampNumber(
+      partial.shadowBlur ?? DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
+      0,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
+    ),
+    brightness: clampNumber(
+      partial.brightness ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.brightness,
+    ),
+    contrast: clampNumber(
+      partial.contrast ?? DEFAULT_COMPOSITE_TRANSFORM.contrast,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.contrast,
+    ),
+    tone: clampNumber(
+      partial.tone ?? DEFAULT_COMPOSITE_TRANSFORM.tone,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.tone,
+    ),
+    warmth: clampNumber(
+      partial.warmth ?? DEFAULT_COMPOSITE_TRANSFORM.warmth,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.warmth,
+    ),
   };
 }
 
@@ -229,6 +361,11 @@ export function parseCompositeTransformFromFields(
     offsetY: num("offsetY") ?? DEFAULT_COMPOSITE_TRANSFORM.offsetY,
     rotation: num("rotation") ?? DEFAULT_COMPOSITE_TRANSFORM.rotation,
     shadowIntensity: num("shadowIntensity") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+    shadowBlur: num("shadowBlur") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
+    brightness: num("brightness") ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
+    contrast: num("contrast") ?? DEFAULT_COMPOSITE_TRANSFORM.contrast,
+    tone: num("tone") ?? DEFAULT_COMPOSITE_TRANSFORM.tone,
+    warmth: num("warmth") ?? DEFAULT_COMPOSITE_TRANSFORM.warmth,
   });
 }
 

@@ -13,7 +13,7 @@ import { Navbar } from "@/components/bgbae/Navbar";
 import { PricingSection } from "@/components/bgbae/PricingSection";
 import { ShowcaseSection } from "@/components/bgbae/ShowcaseSection";
 import { WorkspaceSection } from "@/components/bgbae/WorkspaceSection";
-import { apiJson } from "@/lib/api-client";
+import { apiJson, apiUrl } from "@/lib/api-client";
 
 type NavbarUser = {
   name: string | null;
@@ -71,6 +71,41 @@ function BgBaeHomePage() {
   } | null>(null);
 
   const [user, setUser] = useState<NavbarUser | null>(null);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const oauthError = url.searchParams.get("oauth_error");
+    const oauthResult = url.searchParams.get("oauth");
+    if (!oauthError && !oauthResult) return;
+
+    if (oauthResult === "google" || oauthResult === "github") {
+      toast.success(`Signed in with ${oauthResult === "google" ? "Google" : "GitHub"}.`);
+    } else if (oauthResult === "google_linked" || oauthResult === "github_linked") {
+      toast.success(`Connected ${oauthResult.startsWith("google") ? "Google" : "GitHub"} to your BgBae account.`);
+    } else if (oauthError) {
+      const messages: Record<string, string> = {
+        google_cancelled: "Google sign-in was cancelled.",
+        github_cancelled: "GitHub sign-in was cancelled.",
+        oauth_invalid_state: "That sign-in attempt expired or could not be verified. Please try again.",
+        oauth_link_session_expired: "Your session expired. Sign in again before connecting a provider.",
+        account_link_required: "That email already has a BgBae account. Sign in to it, then connect the provider from your account menu.",
+        github_verified_email_required: "GitHub did not provide a verified email. Verify an email in GitHub or use email sign-in.",
+        oauth_verified_email_required: "Google did not confirm a verified email for this account.",
+        oauth_identity_in_use: "That provider account is already connected to another BgBae account.",
+        oauth_provider_already_linked: "A different account from this provider is already connected.",
+        oauth_not_configured: "Social sign-in is not configured yet. Use email sign-in for now.",
+        oauth_provider_unavailable: "The provider could not complete sign-in. Please try again.",
+        oauth_provider_error: "The provider could not complete sign-in. Please try again.",
+        oauth_https_required: "Social sign-in needs an HTTPS callback URL in production.",
+        oauth_invalid_response: "The provider returned an invalid sign-in response. Please try again.",
+      };
+      toast.error(messages[oauthError] ?? "Social sign-in could not be completed. Please try again.");
+    }
+
+    url.searchParams.delete("oauth");
+    url.searchParams.delete("oauth_error");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
 
   // Load the signed-in member from the Express API (httpOnly session cookie).
   useEffect(() => {
@@ -134,6 +169,10 @@ function BgBaeHomePage() {
     }
   };
 
+  const handleLinkProvider = (provider: "google" | "github") => {
+    window.location.assign(apiUrl(`/api/auth/${provider}/link`));
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-background text-foreground selection:bg-coral/20 selection:text-foreground">
@@ -142,6 +181,7 @@ function BgBaeHomePage() {
           onOpenAuth={() => setAuthOpen(true)}
           onSignOut={handleSignOut}
           onGetStarted={scrollToWorkspace}
+          onLinkProvider={handleLinkProvider}
         />
 
         <main>

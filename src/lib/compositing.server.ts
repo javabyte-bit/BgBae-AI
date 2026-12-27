@@ -9,7 +9,7 @@
  */
 
 import {
-  applyBrightnessContrastToPixels,
+  applyColorAdjustmentsToPixels,
   clampCompositeTransform,
   COMPOSITE_SHADOW_RGB,
   computeCompositeShadow,
@@ -250,13 +250,18 @@ export async function compositeSubjectOnBackground(
     const targetW = Math.max(1, Math.round(rawSubW * baseFitScale * transform.scale));
     const targetH = Math.max(1, Math.round(rawSubH * baseFitScale * transform.scale));
 
-    // 3a. Apply brightness/contrast to the subject's RGB channels (alpha preserved)
+    // 3a. Apply brightness/contrast/tone/warmth to the subject's RGB channels (alpha preserved)
     //     BEFORE scaling/rotation, mirroring the client pipeline so preview == export
-    //     == server. Skipped entirely when both adjustments are neutral so the default
+    //     == server. Skipped entirely when all adjustments are neutral so the default
     //     request keeps its existing single-pass decode.
     let subjectSource: Buffer = subjectBuffer;
-    let subjectRaw: { width: number; height: number; channels: number } | null = null;
-    if (transform.brightness !== 0 || transform.contrast !== 0) {
+    let subjectRaw: { width: number; height: number; channels: 1 | 2 | 3 | 4 } | null = null;
+    if (
+      transform.brightness !== 0 ||
+      transform.contrast !== 0 ||
+      transform.tone !== 0 ||
+      transform.warmth !== 0
+    ) {
       const decoded = await sharp(subjectBuffer, {
         limitInputPixels: MAX_INPUT_PIXELS,
         failOn: "error",
@@ -264,7 +269,12 @@ export async function compositeSubjectOnBackground(
         .ensureAlpha()
         .raw()
         .toBuffer({ resolveWithObject: true });
-      applyBrightnessContrastToPixels(decoded.data, transform.brightness, transform.contrast);
+      applyColorAdjustmentsToPixels(decoded.data, {
+        brightness: transform.brightness,
+        contrast: transform.contrast,
+        tone: transform.tone,
+        warmth: transform.warmth,
+      });
       subjectSource = decoded.data;
       subjectRaw = {
         width: decoded.info.width,
@@ -310,11 +320,16 @@ export async function compositeSubjectOnBackground(
     const compositeLayers: Array<{ input: Buffer; left: number; top: number }> = [];
 
     // 5. Optional soft drop shadow built directly from subject alpha channel.
-    //    Uses the SAME intensity model as the client preview/export so both agree.
-    const shadow = computeCompositeShadow(canvasWidth, canvasHeight, transform.shadowIntensity);
+    //    Uses the SAME intensity + blur model as the client preview/export so both agree.
+    const shadow = computeCompositeShadow(
+      canvasWidth,
+      canvasHeight,
+      transform.shadowIntensity,
+      transform.shadowBlur,
+    );
     if (shadow) {
       // Canvas `shadowBlur` ≈ 2× the Gaussian sigma Sharp's `.blur()` expects.
-      const blurSigma = Math.max(1, Math.min(48, Math.round(shadow.blur / 2)));
+      const blurSigma = shadow.blur <= 0.6 ? 0 : Math.max(0.5, Math.min(48, shadow.blur / 2));
       // Pad by the blur reach plus the vertical offset so the offset shadow is never
       // cropped by its own layer bounds before the final canvas clip.
       const pad = Math.ceil(blurSigma * 3 + Math.abs(shadow.offsetY));
@@ -323,7 +338,7 @@ export async function compositeSubjectOnBackground(
         .extractChannel("alpha")
         .toBuffer();
 
-      const dimmedAlpha = await sharp(alphaChannel)
+      let shadowAlphaPipeline = sharp(alphaChannel)
         .linear(shadow.opacity, 0)
         .extend({
           top: pad,
@@ -331,9 +346,11 @@ export async function compositeSubjectOnBackground(
           left: pad,
           right: pad,
           background: { r: 0, g: 0, b: 0, alpha: 0 },
-        })
-        .blur(blurSigma)
-        .toBuffer();
+        });
+      if (blurSigma > 0) {
+        shadowAlphaPipeline = shadowAlphaPipeline.blur(blurSigma);
+      }
+      const dimmedAlpha = await shadowAlphaPipeline.toBuffer();
 
       const shadowWidth = subW + pad * 2;
       const shadowHeight = subH + pad * 2;

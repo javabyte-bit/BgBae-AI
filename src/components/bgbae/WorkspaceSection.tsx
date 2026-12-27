@@ -44,7 +44,7 @@ type ResultViewMode = "slider" | "cutout" | "original" | "side-by-side";
 
 interface BackendStatus {
   configured: boolean;
-  provider: "n8n" | "removebg" | "bria" | null;
+  provider: "n8n" | "removebg" | "bria" | "rembg" | "knockout" | null;
   cloudinaryConfigured: boolean;
   compositingAvailable: boolean;
   compositingEngine: string | null;
@@ -74,6 +74,8 @@ interface BackdropPreset {
 function liveProviderLabel(provider: BackendStatus["provider"]): string {
   if (provider === "n8n") return "n8n workflow";
   if (provider === "bria") return "Bria";
+  if (provider === "rembg") return "rembg";
+  if (provider === "knockout") return "Knockout API";
   return "remove.bg API";
 }
 
@@ -181,7 +183,12 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
     return () => window.clearInterval(timer);
   }, [isAnyProcessing, replacePhase]);
 
-  // Cleanup object URLs
+  // Cleanup object URLs (keyed on the URL string itself — NOT the wrapper object —
+  // so populating image dimensions never revokes a still-active preview URL!)
+  const resultBlobUrl = result?.blobUrl ?? null;
+  const subjectPreviewUrl = subjectAsset?.previewUrl ?? null;
+  const backgroundPreviewUrl = backgroundAsset?.previewUrl ?? null;
+
   useEffect(() => {
     return () => {
       if (originalUrl) URL.revokeObjectURL(originalUrl);
@@ -190,21 +197,21 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
 
   useEffect(() => {
     return () => {
-      if (result?.blobUrl) URL.revokeObjectURL(result.blobUrl);
+      if (resultBlobUrl) URL.revokeObjectURL(resultBlobUrl);
     };
-  }, [result]);
+  }, [resultBlobUrl]);
 
   useEffect(() => {
     return () => {
-      if (subjectAsset?.previewUrl) URL.revokeObjectURL(subjectAsset.previewUrl);
+      if (subjectPreviewUrl) URL.revokeObjectURL(subjectPreviewUrl);
     };
-  }, [subjectAsset]);
+  }, [subjectPreviewUrl]);
 
   useEffect(() => {
     return () => {
-      if (backgroundAsset?.previewUrl) URL.revokeObjectURL(backgroundAsset.previewUrl);
+      if (backgroundPreviewUrl) URL.revokeObjectURL(backgroundPreviewUrl);
     };
-  }, [backgroundAsset]);
+  }, [backgroundPreviewUrl]);
 
   // Mode A: single file loader
   const loadSingleFile = useCallback((file: File) => {
@@ -489,6 +496,11 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
     formData.append("offsetY", String(DEFAULT_COMPOSITE_TRANSFORM.offsetY));
     formData.append("rotation", String(DEFAULT_COMPOSITE_TRANSFORM.rotation));
     formData.append("shadowIntensity", String(DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity));
+    formData.append("shadowBlur", String(DEFAULT_COMPOSITE_TRANSFORM.shadowBlur));
+    formData.append("brightness", String(DEFAULT_COMPOSITE_TRANSFORM.brightness));
+    formData.append("contrast", String(DEFAULT_COMPOSITE_TRANSFORM.contrast));
+    formData.append("tone", String(DEFAULT_COMPOSITE_TRANSFORM.tone));
+    formData.append("warmth", String(DEFAULT_COMPOSITE_TRANSFORM.warmth));
 
     try {
       const response = await apiFetch("/api/processing/remove-background", {

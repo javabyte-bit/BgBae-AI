@@ -22,3 +22,16 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## Google and GitHub sign-in
+
+Social sign-in uses the Express API and the same MongoDB users and HTTP-only session cookies as email/password sign-in. Provider credentials belong only in `server/.env` (copy the names and local callback URLs from `server/.env.example`).
+
+Create a Google OAuth client in Google Cloud Console and a GitHub OAuth App. Register these local callback URLs exactly:
+
+- Google: `http://localhost:4000/api/auth/google/callback`
+- GitHub: `http://localhost:4000/api/auth/github/callback`
+
+Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` in `server/.env`. `APP_URL` controls where Google and GitHub callbacks return the browser; use `http://localhost:8080` for local development and your deployed frontend URL in production. For production, set each callback URL to the matching HTTPS API URL and register that exact URL with the provider. The defaults are derived from `API_PUBLIC_URL`.
+
+Existing accounts are never linked by email alone. Sign in to the existing BgBae account first, then use **Connect** in the account menu to explicitly connect Google or GitHub. Google and GitHub sign-in require a provider-confirmed email; GitHub users without a verified email must verify one with GitHub or use the existing email flow.

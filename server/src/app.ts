@@ -46,7 +46,13 @@ export function createApp(): express.Express {
   app.use(cookieParser());
 
   if (!env.isTest) {
-    app.use(morgan(env.isProduction ? "combined" : "dev"));
+    // OAuth callback URLs contain single-use authorization codes. Never log
+    // these request lines, even in development mode.
+    app.use(
+      morgan(env.isProduction ? "combined" : "dev", {
+        skip: (request) => /^\/api\/auth\/(google|github)\/callback$/.test(request.path),
+      }),
+    );
   }
 
   app.use(

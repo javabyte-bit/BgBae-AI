@@ -72,6 +72,23 @@ async function getJson(
   return { status: response.status, body: await response.json().catch(() => null) };
 }
 
+async function getRedirect(
+  base: string,
+  path: string,
+  jar?: CookieJar,
+): Promise<{ status: number; location: string | null; setCookies: string[] }> {
+  const response = await fetch(`${base}${path}`, {
+    redirect: "manual",
+    headers: jar && jar.size > 0 ? { cookie: cookieHeader(jar) } : {},
+  });
+  if (jar) storeCookies(jar, response);
+  return {
+    status: response.status,
+    location: response.headers.get("location"),
+    setCookies: response.headers.getSetCookie(),
+  };
+}
+
 async function main(): Promise<void> {
   const mongod = await MongoMemoryServer.create();
 
@@ -80,12 +97,18 @@ async function main(): Promise<void> {
   process.env["MONGODB_URI"] = mongod.getUri("bgbae_verify");
   process.env["JWT_ACCESS_SECRET"] = "verify-secret-at-least-32-characters-long-000";
   process.env["CORS_ORIGINS"] = "http://localhost:5173";
-  process.env["APP_URL"] = "http://localhost:5173";
+  process.env["APP_URL"] = "http://localhost:8080";
   process.env["API_PUBLIC_URL"] = "http://localhost:4000";
   // Keep the harness hermetic: force the email service into log-only mode so a
   // live RESEND_API_KEY in server/.env never makes registration hit the network.
   // dotenv only fills keys that are absent, so an explicit empty string wins.
   process.env["RESEND_API_KEY"] = "";
+  process.env["GOOGLE_CLIENT_ID"] = "verify-google-client";
+  process.env["GOOGLE_CLIENT_SECRET"] = "verify-google-secret";
+  process.env["GOOGLE_CALLBACK_URL"] = "http://localhost:4000/api/auth/google/callback";
+  process.env["GITHUB_CLIENT_ID"] = "verify-github-client";
+  process.env["GITHUB_CLIENT_SECRET"] = "verify-github-secret";
+  process.env["GITHUB_CALLBACK_URL"] = "http://localhost:4000/api/auth/github/callback";
 
   const { connectDatabase, disconnectDatabase } = await import("../src/db/connect.js");
   const { createApp } = await import("../src/app.js");
@@ -95,6 +118,7 @@ async function main(): Promise<void> {
   const { ProcessingJob } = await import("../src/models/ProcessingJob.js");
   const { CreditTransaction } = await import("../src/models/CreditTransaction.js");
   const { VerificationToken } = await import("../src/models/VerificationToken.js");
+  const { OAuth2Client } = await import("google-auth-library");
   const { todayUtcDateKey } = await import("../src/utils/dates.js");
   const { createOpaqueToken, hashToken } = await import("../src/utils/tokens.js");
   const {
@@ -122,21 +146,303 @@ async function main(): Promise<void> {
   };
 
   try {
+    let googleClaims: Record<string, unknown> = {
+      iss: "https://accounts.google.com",
+      aud: process.env["GOOGLE_CLIENT_ID"],
+      sub: "google-user-1001",
+      email: "google-new@example.com",
+      email_verified: true,
+      name: "Google New",
+      picture: "https://images.example.com/google.png",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    let githubProfile = {
+      id: 2002,
+      name: "GitHub New",
+      login: "github-new",
+      avatar_url: "https://images.example.com/github.png",
+    };
+    let githubEmails = [{ email: "github-new@example.com", primary: true, verified: true }];
+    let providerFailure = false;
+    const originalFetch = globalThis.fetch;
+    const originalVerifyIdToken = OAuth2Client.prototype.verifyIdToken;
+    Object.defineProperty(OAuth2Client.prototype, "verifyIdToken", {
+      configurable: true,
+      value: async () => ({ getPayload: () => googleClaims }),
+    });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith(base)) return originalFetch(input, init);
+      if (providerFailure) return new Response(null, { status: 503 });
+      if (url === "https://oauth2.googleapis.com/token") {
+        if (String(init?.body).includes("expired-code")) return new Response(null, { status: 400 });
+        return Response.json({ id_token: "test-google-id-token", access_token: "test-google-access" });
+      }
+      if (url === "https://github.com/login/oauth/access_token") {
+        return Response.json({ access_token: "test-github-access" });
+      }
+      if (url === "https://api.github.com/user") return Response.json(githubProfile);
+      if (url === "https://api.github.com/user/emails") return Response.json(githubEmails);
+      return new Response(null, { status: 503 });
+    }) as typeof fetch;
+
+    const googleJar: CookieJar = new Map();
+    const googleStart = await getRedirect(base, "/api/auth/google/start", googleJar);
+    const googleAttemptCookie = googleJar.get("bgbae_oauth_google");
+    assert.equal(googleStart.status, 302);
+    const googleAuthorize = new URL(googleStart.location!);
+    assert.equal(googleAuthorize.hostname, "accounts.google.com");
+    assert.equal(googleAuthorize.searchParams.get("scope"), "openid email profile");
+    assert.equal(googleAuthorize.searchParams.get("code_challenge_method"), "S256");
+    const googleCallback = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-code&state=${encodeURIComponent(googleAuthorize.searchParams.get("state")!)}`,
+      googleJar,
+    );
+    assert.equal(googleCallback.status, 302);
+    assert.equal(googleCallback.location, "http://localhost:8080/?oauth=google");
+    assert.ok(googleCallback.setCookies.some((cookie) => /^bgbae_access=/.test(cookie) && /httponly/i.test(cookie)));
+    assert.ok(googleCallback.setCookies.some((cookie) => /^bgbae_refresh=/.test(cookie) && /httponly/i.test(cookie)));
+    assert.ok(googleJar.has("bgbae_access") && googleJar.has("bgbae_refresh"));
+    const googleUser = await User.findOne({ googleId: "google-user-1001" }).select("+googleId");
+    assert.ok(googleUser);
+    assert.equal(googleUser!.emailVerified, true);
+    assert.equal((await getCreditSummary(String(googleUser!._id))).availableCredits, 8);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 1);
+    const googleMe = await getJson(base, "/api/auth/me", googleJar);
+    assert.equal(googleMe.status, 200);
+    assert.equal(googleMe.body.user.id, String(googleUser!._id));
+    googleJar.set("bgbae_oauth_google", googleAttemptCookie!);
+    const replayedCallback = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-code&state=${encodeURIComponent(googleAuthorize.searchParams.get("state")!)}`,
+      googleJar,
+    );
+    assert.match(replayedCallback.location ?? "", /oauth_error=oauth_invalid_state/);
+    check("Google code exchange verifies identity and creates one shared Mongo user, session, and bonus");
+
+    const googleAgainJar: CookieJar = new Map();
+    const googleAgainStart = await getRedirect(base, "/api/auth/google/start", googleAgainJar);
+    const googleAgainUrl = new URL(googleAgainStart.location!);
+    await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-code-again&state=${encodeURIComponent(googleAgainUrl.searchParams.get("state")!)}`,
+      googleAgainJar,
+    );
+    assert.equal(await User.countDocuments({ googleId: "google-user-1001" }), 1);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 1);
+    check("repeat Google login maps to the same user and does not duplicate signup credits");
+
+    const badStateJar: CookieJar = new Map();
+    await getRedirect(base, "/api/auth/google/start", badStateJar);
+    const invalidState = await getRedirect(base, "/api/auth/google/callback?code=replay&state=wrong-state", badStateJar);
+    assert.match(invalidState.location ?? "", /oauth_error=oauth_invalid_state/);
+    googleClaims = { ...googleClaims, email_verified: false, sub: "google-unverified" };
+    const unverifiedGoogleJar: CookieJar = new Map();
+    const unverifiedGoogleStart = await getRedirect(base, "/api/auth/google/start", unverifiedGoogleJar);
+    const unverifiedGoogleUrl = new URL(unverifiedGoogleStart.location!);
+    const unverifiedGoogle = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-code&state=${encodeURIComponent(unverifiedGoogleUrl.searchParams.get("state")!)}`,
+      unverifiedGoogleJar,
+    );
+    assert.match(unverifiedGoogle.location ?? "", /oauth_error=oauth_verified_email_required/);
+    assert.equal(await User.countDocuments({ googleId: "google-unverified" }), 0);
+    check("Google rejects invalid state and an unverified provider email");
+
+    googleClaims = {
+      iss: "https://accounts.google.com",
+      aud: process.env["GOOGLE_CLIENT_ID"],
+      sub: "google-link-3003",
+      email: "link@example.com",
+      email_verified: true,
+      name: "Linked Google",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    const linkJar: CookieJar = new Map();
+    const oauthLinkPassword = "oauth-link-password-123";
+    const linkedEmail = await postJson(base, "/api/auth/register", {
+      name: "Link Existing",
+      email: "link@example.com",
+      password: oauthLinkPassword,
+    }, linkJar);
+    assert.equal(linkedEmail.status, 200);
+    googleClaims = {
+      iss: "https://accounts.google.com",
+      aud: process.env["GOOGLE_CLIENT_ID"],
+      sub: "google-link-3003",
+      email: "link@example.com",
+      email_verified: true,
+      name: "Linked Google",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    const conflictJar: CookieJar = new Map();
+    const conflictStart = await getRedirect(base, "/api/auth/google/start", conflictJar);
+    const conflictUrl = new URL(conflictStart.location!);
+    const implicitLink = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-conflict&state=${encodeURIComponent(conflictUrl.searchParams.get("state")!)}`,
+      conflictJar,
+    );
+    assert.match(implicitLink.location ?? "", /oauth_error=account_link_required/);
+    const linkStart = await getRedirect(base, "/api/auth/google/link", linkJar);
+    const linkUrl = new URL(linkStart.location!);
+    const linked = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=google-link-code&state=${encodeURIComponent(linkUrl.searchParams.get("state")!)}`,
+      linkJar,
+    );
+    assert.equal(linked.location, "http://localhost:8080/?oauth=google_linked");
+    assert.equal(await User.countDocuments({ email: "link@example.com" }), 1);
+    assert.equal(await User.countDocuments({ googleId: "google-link-3003" }), 1);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String((await User.findOne({ email: "link@example.com" }))!._id), transactionType: "signup_bonus" }), 1);
+    check("an authenticated user can explicitly link Google without creating a duplicate account");
+
+    const githubJar: CookieJar = new Map();
+    const githubStart = await getRedirect(base, "/api/auth/github/start", githubJar);
+    const githubAuthorize = new URL(githubStart.location!);
+    assert.equal(githubAuthorize.hostname, "github.com");
+    assert.equal(githubAuthorize.searchParams.get("scope"), "read:user user:email");
+    const githubCallback = await getRedirect(
+      base,
+      `/api/auth/github/callback?code=github-code&state=${encodeURIComponent(githubAuthorize.searchParams.get("state")!)}`,
+      githubJar,
+    );
+    assert.equal(githubCallback.location, "http://localhost:8080/?oauth=github");
+    const githubUser = await User.findOne({ githubId: "2002" }).select("+githubId");
+    assert.ok(githubUser);
+    assert.equal(githubUser!.emailVerified, true);
+    assert.equal((await getCreditSummary(String(githubUser!._id))).availableCredits, 8);
+    const githubMe = await getJson(base, "/api/auth/me", githubJar);
+    assert.equal(githubMe.status, 200);
+    assert.equal(githubMe.body.user.id, String(githubUser!._id));
+    check("GitHub uses verified email data and the shared user/session/credit system");
+
+    const githubAgainJar: CookieJar = new Map();
+    const githubAgainStart = await getRedirect(base, "/api/auth/github/start", githubAgainJar);
+    const githubAgainUrl = new URL(githubAgainStart.location!);
+    await getRedirect(
+      base,
+      `/api/auth/github/callback?code=github-again&state=${encodeURIComponent(githubAgainUrl.searchParams.get("state")!)}`,
+      githubAgainJar,
+    );
+    assert.equal(await User.countDocuments({ githubId: "2002" }), 1);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(githubUser!._id), transactionType: "signup_bonus" }), 1);
+    check("repeat GitHub login reuses the same identity and signup bonus");
+
+    const githubLinkJar: CookieJar = new Map();
+    const githubLinkedAccount = await postJson(base, "/api/auth/register", {
+      name: "GitHub Link Existing",
+      email: "github-link@example.com",
+      password: "github-link-password-123",
+    }, githubLinkJar);
+    assert.equal(githubLinkedAccount.status, 200);
+    githubProfile = { ...githubProfile, id: 2004 };
+    githubEmails = [{ email: "github-link@example.com", primary: true, verified: true }];
+    const githubLinkStart = await getRedirect(base, "/api/auth/github/link", githubLinkJar);
+    const githubLinkAuthorize = new URL(githubLinkStart.location!);
+    const githubLinked = await getRedirect(
+      base,
+      `/api/auth/github/callback?code=github-link-code&state=${encodeURIComponent(githubLinkAuthorize.searchParams.get("state")!)}`,
+      githubLinkJar,
+    );
+    assert.equal(githubLinked.location, "http://localhost:8080/?oauth=github_linked");
+    assert.equal(await User.countDocuments({ email: "github-link@example.com" }), 1);
+    assert.equal(await User.countDocuments({ githubId: "2004" }), 1);
+    const githubLinkedMe = await getJson(base, "/api/auth/me", githubLinkJar);
+    assert.equal(githubLinkedMe.status, 200);
+    check("an authenticated user can explicitly link GitHub and restore the same session");
+
+    const invalidGithubStateJar: CookieJar = new Map();
+    await getRedirect(base, "/api/auth/github/start", invalidGithubStateJar);
+    const invalidGithubState = await getRedirect(
+      base,
+      "/api/auth/github/callback?code=github-state-check&state=wrong-state",
+      invalidGithubStateJar,
+    );
+    assert.match(invalidGithubState.location ?? "", /oauth_error=oauth_invalid_state/);
+    check("GitHub rejects a callback with mismatched state");
+
+    githubEmails = [{ email: "private@example.com", primary: true, verified: false }];
+    githubProfile = { ...githubProfile, id: 2003 };
+    const privateGithubJar: CookieJar = new Map();
+    const privateGithubStart = await getRedirect(base, "/api/auth/github/start", privateGithubJar);
+    const privateGithubUrl = new URL(privateGithubStart.location!);
+    const privateGithub = await getRedirect(
+      base,
+      `/api/auth/github/callback?code=github-private&state=${encodeURIComponent(privateGithubUrl.searchParams.get("state")!)}`,
+      privateGithubJar,
+    );
+    assert.match(privateGithub.location ?? "", /oauth_error=github_verified_email_required/);
+    assert.equal(await User.countDocuments({ githubId: "2003" }), 0);
+    check("GitHub refuses private or unverified email addresses");
+
+    const failedProviderJar: CookieJar = new Map();
+    const failedProviderStart = await getRedirect(base, "/api/auth/google/start", failedProviderJar);
+    const failedProviderUrl = new URL(failedProviderStart.location!);
+    providerFailure = true;
+    const providerDown = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=provider-down&state=${encodeURIComponent(failedProviderUrl.searchParams.get("state")!)}`,
+      failedProviderJar,
+    );
+    providerFailure = false;
+    assert.match(providerDown.location ?? "", /oauth_error=oauth_provider_unavailable/);
+
+    const expiredCodeJar: CookieJar = new Map();
+    const expiredCodeStart = await getRedirect(base, "/api/auth/google/start", expiredCodeJar);
+    const expiredCodeUrl = new URL(expiredCodeStart.location!);
+    const expiredCode = await getRedirect(
+      base,
+      `/api/auth/google/callback?code=expired-code&state=${encodeURIComponent(expiredCodeUrl.searchParams.get("state")!)}`,
+      expiredCodeJar,
+    );
+    assert.match(expiredCode.location ?? "", /oauth_error=oauth_provider_unavailable/);
+    check("provider outages and invalid authorization codes return safe errors");
+
+    globalThis.fetch = originalFetch;
+    Object.defineProperty(OAuth2Client.prototype, "verifyIdToken", {
+      configurable: true,
+      value: originalVerifyIdToken,
+    });
+
     // ---------------------------------------------------------------- auth ---
     const email = "verify@example.com";
     const password = "sup3r-secret-pw";
     const jar: CookieJar = new Map();
 
+    const malformedEmail = await postJson(base, "/api/auth/register", {
+      name: "Verifier",
+      email: "not-an-email",
+      password,
+    });
+    assert.equal(malformedEmail.status, 400);
+    const missingFields = await postJson(base, "/api/auth/register", {});
+    assert.equal(missingFields.status, 400);
+    const weakPassword = await postJson(base, "/api/auth/register", {
+      name: "Verifier",
+      email: "weak@example.com",
+      password: "short",
+    });
+    assert.equal(weakPassword.status, 400);
+    check("registration rejects malformed email, missing fields, and weak passwords");
+
     const register = await postJson(base, "/api/auth/register", { name: "Verifier", email, password }, jar);
     assert.equal(register.status, 200, `register status ${register.status}`);
     assert.equal(register.body.user.email, email);
     assert.equal(register.body.user.emailVerified, false);
+    assert.equal(register.body.verificationEmailAccepted, false, "missing provider key must not claim email delivery");
     assert.ok(jar.has("bgbae_access") && jar.has("bgbae_refresh"), "auth cookies not set");
     check("register issues a session with httpOnly access + refresh cookies");
 
     const user = await User.findOne({ email });
     assert.ok(user, "user not persisted");
     const userId = String(user!._id);
+    const storedUser = await User.findById(userId).select("+passwordHash");
+    assert.match(storedUser!.passwordHash, /^\$2[aby]\$/);
+    const duplicate = await postJson(base, "/api/auth/register", { name: "Verifier", email, password });
+    assert.equal(duplicate.status, 409);
+    check("password is stored as a bcrypt hash and duplicate email is rejected");
 
     const summary = await getCreditSummary(userId);
     assert.equal(summary.availableCredits, 8, "welcome credits not granted");
@@ -195,6 +501,13 @@ async function main(): Promise<void> {
     assert.equal(wrongPassword.status, 401);
     assert.equal(wrongPassword.body.code, "INVALID_CREDENTIALS");
     check("login rejects an incorrect password with a generic 401");
+    const unknownEmail = await postJson(base, "/api/auth/login", {
+      email: "unknown@example.com",
+      password,
+    });
+    assert.equal(unknownEmail.status, 401);
+    assert.equal(unknownEmail.body.code, "INVALID_CREDENTIALS");
+    check("login rejects an unknown email with the same generic credential response");
 
     const login = await postJson(base, "/api/auth/login", { email, password }, jar);
     assert.equal(login.status, 200);
@@ -241,7 +554,22 @@ async function main(): Promise<void> {
     await verifyEmail(rawVerify);
     assert.equal((await User.findById(userId).lean())?.emailVerified, true);
     await assert.rejects(() => verifyEmail(rawVerify), "verification token is single-use");
-    check("email verification marks the account verified and the token is single-use");
+    await assert.rejects(() => verifyEmail("not-a-real-verification-token"));
+    const expiredVerify = createOpaqueToken();
+    await VerificationToken.create({
+      userId,
+      type: "email_verification",
+      tokenHash: hashToken(expiredVerify),
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    await assert.rejects(() => verifyEmail(expiredVerify));
+    const verifiedLogin = await postJson(base, "/api/auth/login", { email, password });
+    assert.equal(verifiedLogin.status, 200);
+    check("valid verification succeeds once; invalid, expired, and reused tokens are rejected");
+
+    const resend = await postJson(base, "/api/auth/resend-verification", { email: legacyEmail });
+    assert.equal(resend.status, 200);
+    check("resend verification remains generic and does not claim unconfirmed delivery");
 
     const rawReset = createOpaqueToken();
     await VerificationToken.create({

@@ -1,11 +1,8 @@
 /**
  * Test-only helper that installs a REAL 2D canvas backend (via @napi-rs/canvas)
  * into the jsdom environment, so the production compositing code path
- * (`renderClientCompositeBlob`) can be exercised with actual pixel output
- * instead of a recording stub.
- *
- * jsdom ships no canvas implementation, so without this every canvas call is a
- * no-op and pixel behaviour can never be asserted.
+ * (`drawCompositeToCanvas` and `renderClientCompositeBlob`) can be exercised with
+ * actual pixel output instead of a recording stub.
  */
 import { createCanvas, Image as NapiImage, loadImage } from "@napi-rs/canvas";
 import { vi } from "vitest";
@@ -20,11 +17,13 @@ interface Canvas2DContextLike {
 const encodedByBlob = new WeakMap<Blob, Buffer>();
 
 interface CanvasLike {
+  width: number;
+  height: number;
   getContext(type: "2d"): Canvas2DContextLike;
 }
 
 export interface RealCanvasHandle {
-  /** The most recently created canvas (the compositing target). */
+  /** The most recently created canvas (the compositing or preview target). */
   lastCanvas(): CanvasLike | null;
   restore(): void;
 }
@@ -47,40 +46,68 @@ export async function makePngDataUrl(
 export function installRealCanvas(): RealCanvasHandle {
   const originalCreateElement = document.createElement.bind(document);
   let last: CanvasLike | null = null;
+  const backingByDomCanvas = new WeakMap<HTMLCanvasElement, unknown>();
 
   const spy = vi.spyOn(document, "createElement").mockImplementation(((
     tag: string,
     options?: unknown,
   ) => {
+    const el = originalCreateElement(
+      tag as keyof HTMLElementTagNameMap,
+      options as ElementCreationOptions,
+    );
     if (String(tag).toLowerCase() === "canvas") {
-      const canvas = createCanvas(1, 1) as unknown as CanvasLike & {
-        encode(format: "png" | "jpeg", quality?: number): Promise<Buffer>;
-        toBlob(
-          cb: (b: Blob | null) => void,
-          mime?: string,
-          quality?: number,
-        ): void;
-      };
-      // @napi-rs/canvas' own Blob lacks `arrayBuffer`, so emit a real jsdom Blob
-      // (encoded via the native encoder) to match the browser contract exactly.
-      canvas.toBlob = (cb, mime = "image/png", quality) => {
-        const format = mime === "image/jpeg" ? "jpeg" : "png";
-        canvas
-          .encode(format, quality)
+      const domCanvas = el as HTMLCanvasElement;
+      const backing = createCanvas(300, 150);
+      backingByDomCanvas.set(domCanvas, backing);
+
+      Object.defineProperty(domCanvas, "width", {
+        configurable: true,
+        get: () => backing.width,
+        set: (value: number) => {
+          backing.width = value;
+        },
+      });
+      Object.defineProperty(domCanvas, "height", {
+        configurable: true,
+        get: () => backing.height,
+        set: (value: number) => {
+          backing.height = value;
+        },
+      });
+
+      domCanvas.getContext = ((type: string) => {
+        if (type === "2d") {
+          last = domCanvas as unknown as CanvasLike;
+          const nativeCtx = backing.getContext("2d");
+          const origDrawImage = nativeCtx.drawImage.bind(nativeCtx);
+          nativeCtx.drawImage = ((source: unknown, ...rest: unknown[]) => {
+            const unwrapped =
+              source && typeof source === "object" && backingByDomCanvas.has(source as HTMLCanvasElement)
+                ? backingByDomCanvas.get(source as HTMLCanvasElement)
+                : source;
+            return (origDrawImage as (...args: unknown[]) => void)(unwrapped, ...rest);
+          }) as typeof nativeCtx.drawImage;
+          return nativeCtx;
+        }
+        return null;
+      }) as typeof domCanvas.getContext;
+
+      domCanvas.toBlob = ((cb: BlobCallback, mime = "image/png", quality?: number) => {
+        const promise =
+          mime === "image/jpeg" ? backing.encode("jpeg", quality) : backing.encode("png");
+        promise
           .then((buffer) => {
-            const blob = new Blob([buffer], { type: mime });
+            const blob = new Blob([new Uint8Array(buffer)], { type: mime });
             encodedByBlob.set(blob, buffer);
             cb(blob);
           })
           .catch(() => cb(null));
-      };
-      last = canvas;
-      return canvas as unknown as HTMLCanvasElement;
+      }) as typeof domCanvas.toBlob;
+
+      return domCanvas;
     }
-    return originalCreateElement(
-      tag as keyof HTMLElementTagNameMap,
-      options as ElementCreationOptions,
-    );
+    return el;
   }) as typeof document.createElement);
 
   // `new Image()` must decode data URLs (via onload) for the preload loader.
@@ -115,7 +142,11 @@ export async function decodeBlobPixels(blob: Blob): Promise<{
   data: Uint8ClampedArray;
 }> {
   const stored = encodedByBlob.get(blob);
-  const bytes = stored ?? Buffer.from(await (blob as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer());
+  const bytes =
+    stored ??
+    Buffer.from(
+      await (blob as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer(),
+    );
   const img = await loadImage(Buffer.from(bytes));
   const canvas = createCanvas(img.width, img.height);
   const ctx = canvas.getContext("2d");

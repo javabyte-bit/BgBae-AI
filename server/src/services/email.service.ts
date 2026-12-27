@@ -16,13 +16,13 @@ type OutgoingEmail = {
  * When RESEND_API_KEY is not configured the message is logged instead of sent,
  * so verification and reset flows stay testable without an email provider.
  */
-async function sendEmail(message: OutgoingEmail): Promise<void> {
+async function sendEmail(message: OutgoingEmail): Promise<boolean> {
   if (!env.resendApiKey) {
     console.warn(
       "[bgbae-api] RESEND_API_KEY is not set, so this email was not sent.\n" +
         `  To: ${message.to}\n  Subject: ${message.subject}\n${message.text}`,
     );
-    return;
+    return false;
   }
 
   const resend = new Resend(env.resendApiKey);
@@ -40,6 +40,8 @@ async function sendEmail(message: OutgoingEmail): Promise<void> {
       "EMAIL_SEND_FAILED",
     );
   }
+
+  return true;
 }
 
 function layout(heading: string, body: string, actionLabel: string, actionUrl: string): string {
@@ -60,11 +62,11 @@ export async function sendVerificationEmail(input: {
   to: string;
   name: string;
   token: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const actionUrl = `${env.apiPublicUrl}/api/auth/verify-email?token=${encodeURIComponent(input.token)}`;
   const greeting = input.name ? `Hi ${input.name},` : "Hi,";
 
-  await sendEmail({
+  return sendEmail({
     to: input.to,
     subject: "Confirm your BgBae AI email address",
     text: `${greeting}\n\nConfirm your email address to activate your BgBae AI account:\n${actionUrl}\n\nIf you did not create this account you can ignore this email.`,

@@ -6,10 +6,10 @@
  * locally. Vite proxies /api/auth, /api/processing and /api/health to the API
  * on http://localhost:4000 (see vite.config.ts), so BOTH processes must run.
  *
- * Usage: npm run dev:all
+ * Usage: npm run dev (or npm run dev:all)
  *
- * This intentionally leaves the existing `npm run dev` (Vite only) untouched
- * so the hosted/preview workflow keeps working exactly as before.
+ * Hosted builds use `npm run build`; local `npm run dev` starts both services
+ * so auth requests are not sent through Vite's proxy without an API process.
  */
 import { spawn } from "node:child_process";
 

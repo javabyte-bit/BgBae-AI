@@ -125,6 +125,45 @@ export function sanitizeDownloadFilename(originalName: string): string {
 }
 
 export type CompositeOutputFormat = "png" | "jpeg";
+export type CompositeBackgroundMode = "image" | "color" | "transparent";
+
+export interface BackgroundColorPreset {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export const DEFAULT_BACKGROUND_COLOR = "#FFFFFF";
+
+export const BACKGROUND_COLOR_PRESETS: readonly BackgroundColorPreset[] = [
+  { id: "white", label: "White", hex: "#FFFFFF" },
+  { id: "black", label: "Black", hex: "#000000" },
+  { id: "beige", label: "Beige", hex: "#F5E6D3" },
+  { id: "pink", label: "Pink", hex: "#FDE2E4" },
+  { id: "lavender", label: "Lavender", hex: "#E9E3FA" },
+  { id: "blue", label: "Blue", hex: "#DCEEFF" },
+  { id: "green", label: "Green", hex: "#DFF3E4" },
+] as const;
+
+/**
+ * Validates and normalizes a CSS HEX color (`#RGB`, `RGB`, `#RRGGBB`, or `RRGGBB`)
+ * to uppercase `#RRGGBB`. Returns `null` when invalid.
+ */
+export function normalizeHexColor(input: string): string | null {
+  const trimmed = input.trim();
+  const match = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(trimmed);
+  if (!match) return null;
+  const raw = match[1]!;
+  const expanded =
+    raw.length === 3
+      ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`
+      : raw;
+  return `#${expanded.toUpperCase()}`;
+}
+
+export function isValidHexColor(input: string): boolean {
+  return normalizeHexColor(input) !== null;
+}
 
 export interface CompositeTransform {
   /** Proportional fit scale relative to background canvas (0.2 to 1.8). */
@@ -137,10 +176,16 @@ export interface CompositeTransform {
   rotation: number;
   /** Soft drop shadow intensity (0 to 100). */
   shadowIntensity: number;
+  /** Drop shadow blur softness (0 crisp to 100 very soft). */
+  shadowBlur: number;
   /** Foreground RGB brightness shift (-100 darker to 100 brighter). Alpha untouched. */
   brightness: number;
   /** Foreground RGB contrast shift (-100 flat to 100 punchy). Alpha untouched. */
   contrast: number;
+  /** Foreground RGB tint/tone shift (-100 green to 100 magenta). Alpha untouched. */
+  tone: number;
+  /** Foreground RGB color temperature (-100 cool blue to 100 warm amber). Alpha untouched. */
+  warmth: number;
 }
 
 export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
@@ -149,38 +194,69 @@ export const DEFAULT_COMPOSITE_TRANSFORM: CompositeTransform = {
   offsetY: 0,
   rotation: 0,
   shadowIntensity: 28,
+  shadowBlur: 35,
   brightness: 0,
   contrast: 0,
+  tone: 0,
+  warmth: 0,
 };
 
+export interface ColorAdjustments {
+  brightness: number;
+  contrast: number;
+  tone: number;
+  warmth: number;
+}
+
 /**
- * In-place RGB brightness/contrast for RGBA pixel buffers. Single source of truth so
- * the live preview, the PNG/JPEG export, and the Sharp server path all agree.
+ * In-place RGB brightness, contrast, tone (tint), and warmth (temperature) for
+ * RGBA pixel buffers. Single source of truth shared by the live preview, PNG/JPEG
+ * exports, and the Sharp server compositing path.
  *
- * - `brightness` (-100..100) is an additive shift of every RGB channel (±255 max).
- * - `contrast` (-100..100) scales the deviation from mid-grey 128: factor `1 + c/100`
- *   (0 = flat grey at -100, 1 = unchanged at 0, 2 = doubled at +100).
- * - The alpha channel is NEVER touched — including on fully transparent pixels, whose
- *   RGB is left alone so no colour can bleed out of otherwise invisible edges.
+ * - `brightness` (-100..100): additive shift of every RGB channel (±255 max).
+ * - `contrast` (-100..100): scales deviation from mid-grey 128 (`1 + c/100`).
+ * - `warmth` (-100..100): cool blue ↔ warm golden amber white-balance shift.
+ * - `tone` (-100..100): green ↔ magenta tint shift, orthogonal to warmth.
+ * - Alpha is NEVER touched — including fully transparent pixels, whose RGB stays
+ *   untouched so no color bleeds out of invisible edges.
  */
+export function applyColorAdjustmentsToPixels(
+  data: Uint8ClampedArray | Uint8Array,
+  adjustments: Partial<ColorAdjustments>,
+): void {
+  const bRaw = adjustments.brightness ?? 0;
+  const cRaw = adjustments.contrast ?? 0;
+  const tRaw = adjustments.tone ?? 0;
+  const wRaw = adjustments.warmth ?? 0;
+
+  const b = (Number.isFinite(bRaw) ? Math.max(-100, Math.min(100, bRaw)) : 0) * 2.55;
+  const c = Number.isFinite(cRaw) ? Math.max(-100, Math.min(100, cRaw)) : 0;
+  const t = (Number.isFinite(tRaw) ? Math.max(-100, Math.min(100, tRaw)) : 0) / 100;
+  const w = (Number.isFinite(wRaw) ? Math.max(-100, Math.min(100, wRaw)) : 0) / 100;
+
+  if (b === 0 && c === 0 && t === 0 && w === 0) return;
+
+  const factor = 1 + c / 100;
+  const rShift = b + w * 40 + t * 26;
+  const gShift = b + w * 10 - t * 32;
+  const bShift = b - w * 45 + t * 26;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    // Clamp explicitly so results match across Uint8ClampedArray (canvas) and Uint8Array/Buffer (Sharp).
+    data[i] = Math.max(0, Math.min(255, (data[i]! - 128) * factor + 128 + rShift));
+    data[i + 1] = Math.max(0, Math.min(255, (data[i + 1]! - 128) * factor + 128 + gShift));
+    data[i + 2] = Math.max(0, Math.min(255, (data[i + 2]! - 128) * factor + 128 + bShift));
+  }
+}
+
+/** Backwards-compatible wrapper for brightness/contrast-only callers. */
 export function applyBrightnessContrastToPixels(
   data: Uint8ClampedArray | Uint8Array,
   brightness: number,
   contrast: number,
 ): void {
-  const b = (Number.isFinite(brightness) ? Math.max(-100, Math.min(100, brightness)) : 0) * 2.55;
-  const c = Number.isFinite(contrast) ? Math.max(-100, Math.min(100, contrast)) : 0;
-  if (b === 0 && c === 0) return;
-  const factor = 1 + c / 100;
-
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] === 0) continue;
-    // Clamp explicitly so the result is identical whether the buffer is a
-    // Uint8ClampedArray (canvas/ImageData) or a plain Uint8Array/Buffer (Sharp raw).
-    data[i] = Math.max(0, Math.min(255, (data[i]! - 128) * factor + 128 + b));
-    data[i + 1] = Math.max(0, Math.min(255, (data[i + 1]! - 128) * factor + 128 + b));
-    data[i + 2] = Math.max(0, Math.min(255, (data[i + 2]! - 128) * factor + 128 + b));
-  }
+  applyColorAdjustmentsToPixels(data, { brightness, contrast, tone: 0, warmth: 0 });
 }
 
 function clampNumber(value: number, min: number, max: number, fallback: number): number {
@@ -222,6 +298,12 @@ export function clampCompositeTransform(
       100,
       DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
     ),
+    shadowBlur: clampNumber(
+      partial.shadowBlur ?? DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
+      0,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
+    ),
     brightness: clampNumber(
       partial.brightness ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
       -100,
@@ -233,6 +315,18 @@ export function clampCompositeTransform(
       -100,
       100,
       DEFAULT_COMPOSITE_TRANSFORM.contrast,
+    ),
+    tone: clampNumber(
+      partial.tone ?? DEFAULT_COMPOSITE_TRANSFORM.tone,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.tone,
+    ),
+    warmth: clampNumber(
+      partial.warmth ?? DEFAULT_COMPOSITE_TRANSFORM.warmth,
+      -100,
+      100,
+      DEFAULT_COMPOSITE_TRANSFORM.warmth,
     ),
   };
 }
@@ -263,6 +357,7 @@ export function computeCompositeShadow(
   canvasWidth: number,
   canvasHeight: number,
   shadowIntensity: number,
+  shadowBlur?: number,
 ): CompositeShadowParams | null {
   const safeIntensity = Number.isFinite(shadowIntensity) ? shadowIntensity : 0;
   const s = Math.max(0, Math.min(100, safeIntensity)) / 100;
@@ -270,13 +365,23 @@ export function computeCompositeShadow(
 
   const ref = Math.max(1, Math.min(canvasWidth || 1, canvasHeight || 1));
 
-  // Soft and tight when subtle, larger and darker as intensity rises (capped so it
-  // never turns into a shapeless smear or clips excessively at the canvas edges).
-  const blur = Math.max(2, Math.min(ref * 0.12, ref * (0.01 + 0.045 * s)));
-  const offsetY = Math.round(ref * (0.004 + 0.028 * s));
+  // When shadowBlur is explicitly provided (0..100), blur softness is controlled
+  // independently of intensity so users can dial crisp-to-diffuse shadows freely.
+  // When omitted, fall back to intensity-scaled blur for backwards compatibility.
+  let blur: number;
+  let offsetY: number;
+  if (shadowBlur !== undefined) {
+    const safeBlur = Number.isFinite(shadowBlur) ? shadowBlur : DEFAULT_COMPOSITE_TRANSFORM.shadowBlur;
+    const b = Math.max(0, Math.min(100, safeBlur)) / 100;
+    blur = b <= 0 ? 0 : Math.max(1, Math.min(ref * 0.14, ref * (0.004 + 0.086 * b)));
+    offsetY = Math.round(ref * (0.004 + 0.022 * s + 0.008 * b));
+  } else {
+    blur = Math.max(2, Math.min(ref * 0.12, ref * (0.01 + 0.045 * s)));
+    offsetY = Math.round(ref * (0.004 + 0.028 * s));
+  }
+
   // Gently concave curve: 25% is a soft-but-present shadow, 100% reads clearly
-  // strong. A steeper (exponent > 1) curve made the low end vanish against the
-  // opaque subject, which is exactly why the slider felt unresponsive.
+  // strong without turning into a harsh black outline.
   const opacity = Math.max(0, Math.min(0.68, 0.62 * Math.pow(s, 0.75)));
 
   return {
@@ -302,8 +407,11 @@ export function parseCompositeTransformFromFormData(formData: FormData): Composi
     offsetY: num("offsetY") ?? DEFAULT_COMPOSITE_TRANSFORM.offsetY,
     rotation: num("rotation") ?? DEFAULT_COMPOSITE_TRANSFORM.rotation,
     shadowIntensity: num("shadowIntensity") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity,
+    shadowBlur: num("shadowBlur") ?? DEFAULT_COMPOSITE_TRANSFORM.shadowBlur,
     brightness: num("brightness") ?? DEFAULT_COMPOSITE_TRANSFORM.brightness,
     contrast: num("contrast") ?? DEFAULT_COMPOSITE_TRANSFORM.contrast,
+    tone: num("tone") ?? DEFAULT_COMPOSITE_TRANSFORM.tone,
+    warmth: num("warmth") ?? DEFAULT_COMPOSITE_TRANSFORM.warmth,
   });
 }
 

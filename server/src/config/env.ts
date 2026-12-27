@@ -25,12 +25,20 @@ const EnvSchema = z.object({
   REFRESH_TOKEN_TTL: z.string().trim().default("30d"),
 
   // --- public URLs used in emails and redirects ---
-  APP_URL: z.url().default("http://localhost:5173"),
+  APP_URL: z.url().default("http://localhost:8080"),
   API_PUBLIC_URL: z.url().default("http://localhost:4000"),
 
   // --- email (Resend). Without a key, emails are logged instead of sent. ---
   RESEND_API_KEY: z.string().trim().optional(),
   EMAIL_FROM: z.string().trim().default("BgBae AI <no-reply@localhost>"),
+
+  // --- social OAuth (server-side secrets only) ---
+  GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  GOOGLE_CALLBACK_URL: optionalUrl,
+  GITHUB_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  GITHUB_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  GITHUB_CALLBACK_URL: optionalUrl,
 
   // --- Phase 5 - background removal providers (at least one required for live processing) ---
   N8N_WEBHOOK_URL: optionalUrl,
@@ -108,6 +116,12 @@ export const env = {
 
   resendApiKey: raw.RESEND_API_KEY,
   emailFrom: raw.EMAIL_FROM,
+  googleClientId: raw.GOOGLE_CLIENT_ID,
+  googleClientSecret: raw.GOOGLE_CLIENT_SECRET,
+  googleCallbackUrl: raw.GOOGLE_CALLBACK_URL ?? `${raw.API_PUBLIC_URL.replace(/\/+$/, "")}/api/auth/google/callback`,
+  githubClientId: raw.GITHUB_CLIENT_ID,
+  githubClientSecret: raw.GITHUB_CLIENT_SECRET,
+  githubCallbackUrl: raw.GITHUB_CALLBACK_URL ?? `${raw.API_PUBLIC_URL.replace(/\/+$/, "")}/api/auth/github/callback`,
 
   n8nWebhookUrl: raw.N8N_WEBHOOK_URL,
   n8nWebhookSecret: raw.N8N_WEBHOOK_SECRET,

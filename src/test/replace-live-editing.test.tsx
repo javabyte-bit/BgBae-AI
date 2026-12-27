@@ -1,21 +1,31 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The real renderer needs a browser canvas; we only assert that the editor wires
-// every slider into a client-side re-render (no API calls) with the right transform.
-// `renderSpy` records the compositor options; `preload` can be paused to simulate the
-// window between swapping a background and that image finishing its decode.
+// Mock @/lib/client-composite to assert exact orchestration: direct live <canvas>
+// painting on every drag frame (zero PNG blob encoding during drag), stale-cache
+// invalidation on background swap, color/transparent modes, reset, and export.
 const mocks = vi.hoisted(() => ({
-  renderSpy: vi.fn(),
-  preload: vi.fn(() => Promise.resolve([{}, {}])),
+  drawSpy: vi.fn((_params: unknown) => ({ width: 1200, height: 900 })),
+  renderSpy: vi.fn((_params: unknown) =>
+    Promise.resolve({
+      blob: new Blob(["preview"], { type: "image/png" }),
+      width: 1200,
+      height: 900,
+      mimeType: "image/png" as const,
+    }),
+  ),
+  preload: vi.fn<(subjectSrc: string, bgSrc: string) => Promise<[unknown, unknown]>>(() =>
+    Promise.resolve([{ kind: "subject" }, { kind: "bg" }]),
+  ),
+  loadImage: vi.fn<(src: string) => Promise<unknown>>((src: string) => Promise.resolve({ src })),
 }));
 
 vi.mock("@/lib/client-composite", () => ({
-  renderClientCompositeBlob: (...args: unknown[]) => mocks.renderSpy(...args),
-  preloadCompositeImages: () => mocks.preload(),
+  drawCompositeToCanvas: (params: unknown) => mocks.drawSpy(params),
+  renderClientCompositeBlob: (params: unknown) => mocks.renderSpy(params),
+  preloadCompositeImages: (s: string, b: string) => mocks.preload(s, b),
+  loadHtmlImage: (src: string) => mocks.loadImage(src),
 }));
-
-const renderSpy = mocks.renderSpy;
 
 import {
   ReplaceBackgroundEditor,
@@ -41,7 +51,6 @@ let objectUrlCounter = 0;
 const createObjectURL = vi.fn(() => `blob:mock-${++objectUrlCounter}`);
 const revokeObjectURL = vi.fn();
 
-// Radix Slider measures its thumb with ResizeObserver, which jsdom does not provide.
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -56,15 +65,19 @@ beforeAll(() => {
 
 beforeEach(() => {
   objectUrlCounter = 0;
-  renderSpy.mockReset();
-  renderSpy.mockResolvedValue({
+  mocks.drawSpy.mockClear();
+  mocks.drawSpy.mockReturnValue({ width: 1200, height: 900 });
+  mocks.renderSpy.mockReset();
+  mocks.renderSpy.mockResolvedValue({
     blob: new Blob(["preview"], { type: "image/png" }),
-    width: 10,
-    height: 10,
+    width: 1200,
+    height: 900,
     mimeType: "image/png",
   });
   mocks.preload.mockReset();
-  mocks.preload.mockImplementation(() => Promise.resolve([{}, {}]));
+  mocks.preload.mockImplementation(() => Promise.resolve([{ kind: "subject" }, { kind: "bg" }]));
+  mocks.loadImage.mockReset();
+  mocks.loadImage.mockImplementation((src: string) => Promise.resolve({ src }));
 });
 
 afterEach(() => {
@@ -84,16 +97,16 @@ function renderEditor(props: { onResetAll?: () => void } = {}) {
   );
 }
 
-function previewImg(): HTMLImageElement {
-  return screen.getByAltText("Final image with replaced background") as HTMLImageElement;
+function liveCanvas(): HTMLCanvasElement {
+  return screen.getByRole("img", { name: "Final image with replaced background" }) as HTMLCanvasElement;
 }
 
 describe("ReplaceBackgroundEditor live editing", () => {
-  it("renders exactly the seven Reposition & Style sliders and no Apply button", () => {
+  it("renders all ten Reposition & Style sliders and no Apply button", () => {
     renderEditor();
 
     const sliders = screen.getAllByRole("slider");
-    expect(sliders).toHaveLength(7);
+    expect(sliders).toHaveLength(10);
 
     for (const label of [
       "Subject size",
@@ -101,8 +114,11 @@ describe("ReplaceBackgroundEditor live editing", () => {
       "Vertical position",
       "Rotation",
       "Shadow intensity",
+      "Shadow blur",
       "Brightness",
       "Contrast",
+      "Tone",
+      "Warmth",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -110,22 +126,22 @@ describe("ReplaceBackgroundEditor live editing", () => {
     expect(screen.queryByRole("button", { name: /apply/i })).toBeNull();
   });
 
-  it("re-renders the composite preview locally when each slider moves (no API call)", async () => {
+  it("paints directly to the live canvas on every slider move without blob encoding", async () => {
     renderEditor();
 
-    expect(previewImg().src).toBe(RESULT.compositeDataUrl);
+    const initialImg = screen.getByAltText("Final image with replaced background") as HTMLImageElement;
+    expect(initialImg.src).toBe(RESULT.compositeDataUrl);
 
     const sliders = screen.getAllByRole("slider");
-    // Nudge every slider: size, X, Y, rotation, shadow, brightness, contrast.
     for (const slider of sliders) {
       fireEvent.keyDown(slider, { key: "ArrowRight" });
     }
 
-    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.drawSpy).toHaveBeenCalled());
+    // Direct canvas painting must NOT invoke PNG blob encoding during dragging.
+    expect(mocks.renderSpy).not.toHaveBeenCalled();
 
-    // The latest call must carry the combined transform of all seven sliders,
-    // computed entirely client-side against the isolated subject + background.
-    const lastCall = renderSpy.mock.calls.at(-1)?.[0] as {
+    const lastCall = mocks.drawSpy.mock.calls.at(-1)?.[0] as {
       transform: typeof DEFAULT_COMPOSITE_TRANSFORM;
     };
     expect(lastCall.transform).toEqual({
@@ -134,23 +150,22 @@ describe("ReplaceBackgroundEditor live editing", () => {
       offsetY: 1,
       rotation: 1,
       shadowIntensity: 29,
+      shadowBlur: 36,
       brightness: 1,
       contrast: 1,
+      tone: 1,
+      warmth: 1,
     });
 
-    // Preview shows the freshly rendered blob, not the server composite.
-    await waitFor(() => expect(previewImg().src).toBe("blob:mock-1"));
+    await waitFor(() => expect(liveCanvas().className).toContain("block"));
   });
 
-  it("updates the preview repeatedly DURING a continuous drag (no trailing debounce)", async () => {
+  it("updates the canvas repeatedly DURING a continuous drag (no trailing debounce)", async () => {
     renderEditor();
 
     const slider = screen.getAllByRole("slider")[0]!; // Subject size
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    // Simulate holding and dragging: repeated value changes ~25 ms apart. A trailing
-    // debounce clears its own timer on every change and would fire only ONCE, after the
-    // drag ends; the per-frame scheduler must paint on intermediate frames too.
     await act(async () => {
       for (let i = 0; i < 8; i += 1) {
         fireEvent.keyDown(slider, { key: "ArrowRight" });
@@ -158,65 +173,151 @@ describe("ReplaceBackgroundEditor live editing", () => {
       }
     });
 
-    expect(renderSpy.mock.calls.length).toBeGreaterThan(2);
+    expect(mocks.drawSpy.mock.calls.length).toBeGreaterThan(2);
 
-    const scales = renderSpy.mock.calls.map(
+    const scales = mocks.drawSpy.mock.calls.map(
       (call) => (call[0] as { transform: { scale: number } }).transform.scale,
     );
-    // Distinct intermediate scales prove frames rendered mid-drag, not just at the end.
     expect(new Set(scales).size).toBeGreaterThan(1);
   });
 
-  it("Reset restores all seven defaults and the original server preview", async () => {
+  it("supports solid background color presets, custom HEX validation, Reset Color, and Transparent mode", async () => {
+    renderEditor();
+
+    // Switch to solid color mode.
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+
+    for (const colorName of ["White", "Black", "Beige", "Pink", "Lavender", "Blue", "Green"]) {
+      expect(
+        screen.getByRole("button", { name: `Set background color to ${colorName}` }),
+      ).toBeInTheDocument();
+    }
+
+    // Select Lavender preset.
+    fireEvent.click(screen.getByRole("button", { name: "Set background color to Lavender" }));
+    await waitFor(() => expect(mocks.drawSpy).toHaveBeenCalled());
+    let last = mocks.drawSpy.mock.calls.at(-1)?.[0] as {
+      backgroundMode: string;
+      backgroundColor: string;
+    };
+    expect(last.backgroundMode).toBe("color");
+    expect(last.backgroundColor).toBe("#E9E3FA");
+
+    // Enter invalid HEX — shows validation error and does not corrupt backgroundColor.
+    const hexInput = screen.getByLabelText("Custom background HEX color") as HTMLInputElement;
+    fireEvent.change(hexInput, { target: { value: "#zzzz" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/invalid hex/i);
+
+    // Enter valid 3-digit shorthand HEX — normalizes & updates preview live.
+    fireEvent.change(hexInput, { target: { value: "#f0a" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => {
+      const latest = mocks.drawSpy.mock.calls.at(-1)?.[0] as { backgroundColor: string };
+      expect(latest.backgroundColor).toBe("#FF00AA");
+    });
+
+    // Reset Color returns to #FFFFFF.
+    fireEvent.click(screen.getByRole("button", { name: "Reset Color" }));
+    await waitFor(() => {
+      const latest = mocks.drawSpy.mock.calls.at(-1)?.[0] as { backgroundColor: string };
+      expect(latest.backgroundColor).toBe("#FFFFFF");
+    });
+    expect(hexInput.value).toBe("#FFFFFF");
+
+    // Switch to Transparent mode.
+    fireEvent.click(screen.getByRole("button", { name: "None" }));
+    await waitFor(() => {
+      const latest = mocks.drawSpy.mock.calls.at(-1)?.[0] as { backgroundMode: string };
+      expect(latest.backgroundMode).toBe("transparent");
+    });
+
+    // Leaving Color mode after an invalid HEX entry clears the stale error alert.
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+    fireEvent.change(screen.getByLabelText("Custom background HEX color"), {
+      target: { value: "#zzzz" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/invalid hex/i);
+    fireEvent.click(screen.getByRole("button", { name: "Image" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByLabelText("Custom background HEX color") as HTMLInputElement).value).toBe(
+      "#FFFFFF",
+    );
+  });
+
+  it("Reset restores all ten defaults, background mode/color, and the original server preview", async () => {
     renderEditor();
 
     const sliders = screen.getAllByRole("slider");
     for (const slider of sliders) {
       fireEvent.keyDown(slider, { key: "ArrowRight" });
     }
-    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
-    await waitFor(() => expect(previewImg().src).toBe("blob:mock-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set background color to Blue" }));
 
-    renderSpy.mockClear();
+    await waitFor(() => expect(mocks.drawSpy).toHaveBeenCalled());
+
+    mocks.drawSpy.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
 
-    await waitFor(() => expect(previewImg().src).toBe(RESULT.compositeDataUrl));
+    await waitFor(() => {
+      const img = screen.getByAltText("Final image with replaced background") as HTMLImageElement;
+      expect(img.src).toBe(RESULT.compositeDataUrl);
+    });
 
-    // Defaults are restored (labels reflect DEFAULT_COMPOSITE_TRANSFORM).
     expect(
       screen.getByText(`${Math.round(DEFAULT_COMPOSITE_TRANSFORM.scale * 100)}%`),
     ).toBeInTheDocument();
     expect(
       screen.getByText(`${DEFAULT_COMPOSITE_TRANSFORM.shadowIntensity}%`),
     ).toBeInTheDocument();
-    // Brightness and Contrast both return to a bare "0" (offsets read "0%" / rotation "0°").
-    expect(screen.getAllByText("0")).toHaveLength(2);
-
-    // No further client render is triggered once we're back on the server composite.
-    expect(renderSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(`${DEFAULT_COMPOSITE_TRANSFORM.shadowBlur}%`),
+    ).toBeInTheDocument();
+    // Brightness, Contrast, Tone, and Warmth all return to bare "0".
+    expect(screen.getAllByText("0")).toHaveLength(4);
+    // Background mode returns to Image.
+    expect(screen.getByRole("button", { name: "Image" })).toHaveAttribute("aria-pressed", "true");
+    // No further local draw runs once back on the original server composite.
+    expect(mocks.drawSpy).not.toHaveBeenCalled();
   });
 
-  it("composites a newly chosen background client-side (no API call, subject preserved)", async () => {
+  it("does not reuse a stale cached layer when the background is swapped", async () => {
+    let preloadCalls = 0;
+    let releasePreload: (value: [unknown, unknown]) => void = () => {};
+    mocks.preload.mockReset();
+    mocks.preload.mockImplementation(() => {
+      preloadCalls += 1;
+      if (preloadCalls === 1) return Promise.resolve([{ mount: true }, { mount: true }]);
+      return new Promise<[unknown, unknown]>((resolve) => {
+        releasePreload = resolve;
+      });
+    });
+
     renderEditor();
+    await act(async () => {}); // flush mount preload
 
     const input = screen.getByLabelText("Choose a new background image") as HTMLInputElement;
     const file = new File(["x"], "new-bg.png", { type: "image/png" });
-
     await act(async () => {
       fireEvent.change(input, { target: { files: [file] } });
     });
 
-    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
-
-    const call = renderSpy.mock.calls.at(-1)?.[0] as {
-      backgroundSrc: string;
-      subjectSrc: string;
+    await waitFor(() => expect(mocks.loadImage).toHaveBeenCalledWith("blob:mock-1"));
+    await waitFor(() => expect(mocks.drawSpy).toHaveBeenCalled());
+    const immediate = mocks.drawSpy.mock.calls.at(-1)?.[0] as {
+      backgroundImage: { src?: string };
     };
-    // The new background blob is used; the original background URL is not.
-    expect(call.backgroundSrc).toBe("blob:mock-1");
-    expect(call.backgroundSrc).not.toBe("blob:new-background");
-    // The already-removed subject is reused (no AI removal repeated).
-    expect(call.subjectSrc).toBe(RESULT.subjectPngDataUrl);
+    expect(immediate.backgroundImage).toEqual({ src: "blob:mock-1" });
+    expect(immediate.backgroundImage).not.toEqual({ mount: true });
+
+    const before = mocks.drawSpy.mock.calls.length;
+    await act(async () => {
+      releasePreload([{ decoded: true }, { decoded: true }]);
+    });
+    await waitFor(() => expect(mocks.drawSpy.mock.calls.length).toBeGreaterThan(before));
+    const after = mocks.drawSpy.mock.calls.at(-1)?.[0] as { backgroundImage: unknown };
+    expect(after.backgroundImage).toEqual({ decoded: true });
   });
 
   it("Reset all requires confirmation before it clears the workspace", async () => {
@@ -232,61 +333,27 @@ describe("ReplaceBackgroundEditor live editing", () => {
     await waitFor(() => expect(onResetAll).toHaveBeenCalledTimes(1));
   });
 
-  it("Download PNG uses the server composite when unedited; Download JPG re-renders client-side", async () => {
+  it("Download PNG uses server composite only when unedited in image mode; color/transparent re-render client-side", async () => {
     renderEditor();
 
     fireEvent.click(screen.getByRole("button", { name: "Download PNG" }));
-    // Unedited PNG download reuses the server composite — no client render needed.
-    expect(renderSpy).not.toHaveBeenCalled();
+    expect(mocks.renderSpy).not.toHaveBeenCalled();
+
+    // Switching to transparent mode and downloading PNG MUST re-render client-side.
+    fireEvent.click(screen.getByRole("button", { name: "None" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download PNG" }));
+    await waitFor(() => expect(mocks.renderSpy).toHaveBeenCalled());
+    let call = mocks.renderSpy.mock.calls.at(-1)?.[0] as {
+      outputFormat: string;
+      backgroundMode: string;
+    };
+    expect(call.outputFormat).toBe("png");
+    expect(call.backgroundMode).toBe("transparent");
 
     fireEvent.click(screen.getByRole("button", { name: "Download JPG" }));
-    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
-    const call = renderSpy.mock.calls.at(-1)?.[0] as { outputFormat: string };
-    expect(call.outputFormat).toBe("jpeg");
-  });
-
-  it("does not reuse a stale cached layer when the background is swapped", async () => {
-    // First preload (mount) resolves so the original layers ARE cached — the normal
-    // steady state. The second preload (after the swap) is held pending so we can
-    // inspect the repaint that happens BEFORE the new background has decoded.
-    let preloadCalls = 0;
-    let releasePreload: (value: [unknown, unknown]) => void = () => {};
-    mocks.preload.mockReset();
-    mocks.preload.mockImplementation(() => {
-      preloadCalls += 1;
-      if (preloadCalls === 1) return Promise.resolve([{ mount: true }, { mount: true }]);
-      return new Promise<[unknown, unknown]>((resolve) => {
-        releasePreload = resolve;
-      });
+    await waitFor(() => {
+      const latest = mocks.renderSpy.mock.calls.at(-1)?.[0] as { outputFormat: string };
+      expect(latest.outputFormat).toBe("jpeg");
     });
-
-    renderEditor();
-    await act(async () => {}); // flush the mount preload so the layers are cached
-
-    const input = screen.getByLabelText("Choose a new background image") as HTMLInputElement;
-    const file = new File(["x"], "new-bg.png", { type: "image/png" });
-    await act(async () => {
-      fireEvent.change(input, { target: { files: [file] } });
-    });
-
-    await waitFor(() => expect(renderSpy).toHaveBeenCalled());
-    const immediate = renderSpy.mock.calls.at(-1)?.[0] as {
-      backgroundSrc: string;
-      backgroundImage: unknown;
-    };
-    // The swap renders against the NEW src and must NOT fall back to the old cached image
-    // (which would still be `{ mount: true }`), otherwise the preview and downloads would
-    // keep showing the previous background.
-    expect(immediate.backgroundSrc).toBe("blob:mock-1");
-    expect(immediate.backgroundImage).toBeNull();
-
-    // Once decoding completes the fresh layer is cached and another repaint is queued.
-    const before = renderSpy.mock.calls.length;
-    await act(async () => {
-      releasePreload([{ decoded: true }, { decoded: true }]);
-    });
-    await waitFor(() => expect(renderSpy.mock.calls.length).toBeGreaterThan(before));
-    const after = renderSpy.mock.calls.at(-1)?.[0] as { backgroundImage: unknown };
-    expect(after.backgroundImage).toEqual({ decoded: true });
   });
 });

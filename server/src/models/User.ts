@@ -16,6 +16,11 @@ const UserSchema = new Schema(
     },
     // Never returned by default: opt in with .select("+passwordHash").
     passwordHash: { type: String, required: true, select: false },
+    // Provider IDs are stable account keys. Sparse unique indexes keep legacy
+    // email/password users unchanged while preventing one provider account
+    // from being attached to multiple BgBae users.
+    googleId: { type: String, trim: true, unique: true, sparse: true, select: false },
+    githubId: { type: String, trim: true, unique: true, sparse: true, select: false },
     emailVerified: { type: Boolean, required: true, default: false },
     emailVerifiedAt: { type: Date, default: null },
     avatar: { type: String, trim: true, default: "", maxlength: 2048 },
@@ -29,6 +34,8 @@ export type UserDoc = {
   name: string;
   email: string;
   passwordHash: string;
+  googleId?: string;
+  githubId?: string;
   emailVerified: boolean;
   emailVerifiedAt: Date | null;
   avatar: string;

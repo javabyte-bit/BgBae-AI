@@ -70,8 +70,11 @@ describe("Replace Background helpers", () => {
     form.append("offsetY", "-10");
     form.append("rotation", "25");
     form.append("shadowIntensity", "60");
+    form.append("shadowBlur", "50");
     form.append("brightness", "-30");
     form.append("contrast", "45");
+    form.append("tone", "-20");
+    form.append("warmth", "35");
 
     const parsed = parseCompositeTransformFromFormData(form);
     expect(parsed).toEqual({
@@ -80,8 +83,11 @@ describe("Replace Background helpers", () => {
       offsetY: -10,
       rotation: 25,
       shadowIntensity: 60,
+      shadowBlur: 50,
       brightness: -30,
       contrast: 45,
+      tone: -20,
+      warmth: 35,
     });
 
     expect(sanitizeCompositeFilename("My Product!! (2).webp", "png")).toBe(
@@ -220,5 +226,26 @@ describe("Sharp server-side compositing engine", () => {
     expect(visible).toBeLessThan(subtle - 5);
     expect(strong).toBeLessThan(visible - 5);
     expect(strongest).toBeLessThan(strong - 5);
+  });
+
+  it("handles shadowBlur: 0, tone, and warmth safely on Sharp", async () => {
+    const subject = await makeSubjectPng();
+    const bg = await makeBackgroundImage("png", 1);
+
+    const sharpShadow = await compositeSubjectOnBackground({
+      subjectPngBytes: subject,
+      backgroundBytes: bg,
+      outputFormat: "png",
+      transform: {
+        ...DEFAULT_COMPOSITE_TRANSFORM,
+        shadowIntensity: 60,
+        shadowBlur: 0,
+        tone: 40,
+        warmth: 50,
+      },
+    });
+
+    expect(sharpShadow.mimeType).toBe("image/png");
+    expect(detectImageSignature(sharpShadow.bytes)).toBe("image/png");
   });
 });

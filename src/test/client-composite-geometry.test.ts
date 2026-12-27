@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { computeSubjectGeometry, renderClientCompositeBlob } from "@/lib/client-composite";
-import { computeCompositeShadow, type CompositeTransform } from "@/lib/image-validation";
+import {
+  BACKGROUND_COLOR_PRESETS,
+  computeCompositeShadow,
+  isValidHexColor,
+  normalizeHexColor,
+  type CompositeTransform,
+} from "@/lib/image-validation";
 
 // A background of 1200x900 and a portrait subject of 600x800 keep the expected
 // numbers easy to reason about by hand.
@@ -130,6 +136,11 @@ const TEST_1: CompositeTransform = {
   offsetY: 0,
   rotation: 45,
   shadowIntensity: 50,
+  shadowBlur: 35,
+  brightness: 0,
+  contrast: 0,
+  tone: 0,
+  warmth: 0,
 };
 const TEST_2: CompositeTransform = {
   scale: 0.7,
@@ -137,6 +148,11 @@ const TEST_2: CompositeTransform = {
   offsetY: 30,
   rotation: 139,
   shadowIntensity: 90,
+  shadowBlur: 35,
+  brightness: 0,
+  contrast: 0,
+  tone: 0,
+  warmth: 0,
 };
 const TEST_3: CompositeTransform = {
   scale: 1.2,
@@ -144,6 +160,11 @@ const TEST_3: CompositeTransform = {
   offsetY: -40,
   rotation: -90,
   shadowIntensity: 0,
+  shadowBlur: 35,
+  brightness: 0,
+  contrast: 0,
+  tone: 0,
+  warmth: 0,
 };
 
 describe("computeSubjectGeometry — slider value to pixel mapping", () => {
@@ -241,14 +262,14 @@ describe("computeSubjectGeometry — slider value to pixel mapping", () => {
       backgroundHeight: 900,
       subjectWidth: 600,
       subjectHeight: 800,
-      transform: { scale: 1, offsetX: 0, offsetY: 0, rotation: 0, shadowIntensity: 0 },
+      transform: { ...TEST_3, scale: 1, offsetX: 0, offsetY: 0, rotation: 0 },
     });
     const moved = computeSubjectGeometry({
       backgroundWidth: 1200,
       backgroundHeight: 900,
       subjectWidth: 600,
       subjectHeight: 800,
-      transform: { scale: 1, offsetX: 25, offsetY: -10, rotation: 0, shadowIntensity: 0 },
+      transform: { ...TEST_3, scale: 1, offsetX: 25, offsetY: -10, rotation: 0 },
     });
     expect(moved.centerX - mid.centerX).toBeCloseTo(0.25 * 1200, 5);
     expect(moved.centerY - mid.centerY).toBeCloseTo(-0.1 * 900, 5);
@@ -299,7 +320,7 @@ describe("renderClientCompositeBlob — canvas pipeline order and conversions", 
   });
 
   it("omits the rotate call entirely at 0° (original orientation)", async () => {
-    await render({ scale: 1, offsetX: 0, offsetY: 0, rotation: 0, shadowIntensity: 0 });
+    await render({ ...TEST_3, scale: 1, offsetX: 0, offsetY: 0, rotation: 0 });
     expect(callNames(lastFake!.calls)).not.toContain("rotate");
   });
 
@@ -307,18 +328,18 @@ describe("renderClientCompositeBlob — canvas pipeline order and conversions", 
     await render(TEST_3); // shadowIntensity 0
     const noShadow = lastShadowSnapshot(lastFake!.calls);
     expect(noShadow.blur).toBe(0);
-    expect(noShadow.color).toBe("");
+    expect(noShadow.color).toBe("transparent");
 
-    await render({ ...TEST_3, shadowIntensity: 25 });
+    await render({ ...TEST_3, shadowIntensity: 25, shadowBlur: 15 });
     const subtle = lastShadowSnapshot(lastFake!.calls);
 
-    await render({ ...TEST_3, shadowIntensity: 50 });
+    await render({ ...TEST_3, shadowIntensity: 50, shadowBlur: 45 });
     const visible = lastShadowSnapshot(lastFake!.calls);
 
-    await render({ ...TEST_3, shadowIntensity: 100 });
+    await render({ ...TEST_3, shadowIntensity: 100, shadowBlur: 85 });
     const strong = lastShadowSnapshot(lastFake!.calls);
 
-    // Every shadow parameter grows with intensity — not just the opacity.
+    // Every shadow parameter grows with intensity/blur — not just the opacity.
     expect(subtle.blur).toBeGreaterThan(0);
     expect(visible.blur).toBeGreaterThan(subtle.blur);
     expect(strong.blur).toBeGreaterThan(visible.blur);
@@ -330,6 +351,52 @@ describe("renderClientCompositeBlob — canvas pipeline order and conversions", 
     expect(strong.offsetX).toBe(0);
     const backgroundDraw = lastFake!.calls.find((c) => c.name === "drawImage");
     expect(backgroundDraw?.shadow?.blur).toBe(0);
+  });
+
+  it("fills solid color and transparent backgrounds properly without drawing bg image", async () => {
+    await renderClientCompositeBlob({
+      subjectSrc: "data:image/png;base64,SUBJECT",
+      backgroundSrc: "data:image/png;base64,BG",
+      subjectImage: SUBJECT,
+      backgroundImage: BG,
+      backgroundMode: "color",
+      backgroundColor: "#F5E6D3",
+      transform: TEST_3,
+      outputFormat: "png",
+      jpegQuality: 92,
+    });
+    expect(callNames(lastFake!.calls)).toEqual([
+      "fillRect",
+      "save",
+      "translate",
+      "rotate",
+      "drawImage",
+      "restore",
+    ]);
+
+    await renderClientCompositeBlob({
+      subjectSrc: "data:image/png;base64,SUBJECT",
+      backgroundSrc: "data:image/png;base64,BG",
+      subjectImage: SUBJECT,
+      backgroundImage: BG,
+      backgroundMode: "transparent",
+      transform: TEST_3,
+      outputFormat: "png",
+      jpegQuality: 92,
+    });
+    expect(callNames(lastFake!.calls)[0]).toBe("clearRect");
+
+    await renderClientCompositeBlob({
+      subjectSrc: "data:image/png;base64,SUBJECT",
+      backgroundSrc: "data:image/png;base64,BG",
+      subjectImage: SUBJECT,
+      backgroundImage: BG,
+      backgroundMode: "transparent",
+      transform: TEST_3,
+      outputFormat: "jpeg",
+      jpegQuality: 92,
+    });
+    expect(callNames(lastFake!.calls)[0]).toBe("fillRect");
   });
 });
 
@@ -373,11 +440,47 @@ describe("computeCompositeShadow — intensity mapping", () => {
   });
 
   it("scales with the canvas so preview and full-res export look identical", () => {
-    const small = computeCompositeShadow(600, 450, 60)!;
-    const large = computeCompositeShadow(2400, 1800, 60)!;
+    const small = computeCompositeShadow(600, 450, 60, 40)!;
+    const large = computeCompositeShadow(2400, 1800, 60, 40)!;
     expect(large.blur / small.blur).toBeCloseTo(4, 5);
     expect(large.offsetY / small.offsetY).toBeCloseTo(4, 0); // integer rounding tolerance
     expect(large.opacity).toBeCloseTo(small.opacity, 5);
     expect(large.color).toBe(small.color);
+  });
+
+  it("controls shadowBlur independently of shadowIntensity", () => {
+    const crisp = computeCompositeShadow(W, H, 60, 0)!;
+    const medium = computeCompositeShadow(W, H, 60, 40)!;
+    const soft = computeCompositeShadow(W, H, 60, 100)!;
+
+    expect(crisp.blur).toBe(0);
+    expect(medium.blur).toBeGreaterThan(crisp.blur);
+    expect(soft.blur).toBeGreaterThan(medium.blur);
+    expect(crisp.opacity).toBeCloseTo(medium.opacity, 5);
+    expect(medium.opacity).toBeCloseTo(soft.opacity, 5);
+  });
+});
+
+describe("HEX color validation and presets", () => {
+  it("normalizes valid 3-digit and 6-digit HEX strings and rejects invalid ones", () => {
+    expect(normalizeHexColor("#fff")).toBe("#FFFFFF");
+    expect(normalizeHexColor("abc")).toBe("#AABBCC");
+    expect(normalizeHexColor("#e35252")).toBe("#E35252");
+    expect(normalizeHexColor(" 1a2b3c ")).toBe("#1A2B3C");
+    expect(isValidHexColor("#123456")).toBe(true);
+
+    expect(normalizeHexColor("")).toBeNull();
+    expect(normalizeHexColor("#12")).toBeNull();
+    expect(normalizeHexColor("#gggggg")).toBeNull();
+    expect(normalizeHexColor("#1234567")).toBeNull();
+    expect(isValidHexColor("coral")).toBe(false);
+  });
+
+  it("exposes all seven required background color presets with valid HEX values", () => {
+    const labels = BACKGROUND_COLOR_PRESETS.map((p) => p.label);
+    expect(labels).toEqual(["White", "Black", "Beige", "Pink", "Lavender", "Blue", "Green"]);
+    for (const preset of BACKGROUND_COLOR_PRESETS) {
+      expect(normalizeHexColor(preset.hex)).toBe(preset.hex);
+    }
   });
 });

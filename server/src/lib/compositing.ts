@@ -10,7 +10,10 @@
 import sharp from "sharp";
 
 import {
+  applyColorAdjustmentsToPixels,
   clampCompositeTransform,
+  COMPOSITE_SHADOW_RGB,
+  computeCompositeShadow,
   type CompositeOutputFormat,
   type CompositeTransform,
 } from "./image-validation.js";
@@ -199,7 +202,39 @@ export async function compositeSubjectOnBackground(
     const targetW = Math.max(1, Math.round(rawSubW * baseFitScale * transform.scale));
     const targetH = Math.max(1, Math.round(rawSubH * baseFitScale * transform.scale));
 
-    let subjectPipeline = sharp(subjectBuffer, {
+    // 3a. Apply brightness/contrast/tone/warmth to subject RGB channels (alpha preserved)
+    //     BEFORE scaling/rotation, matching the client preview and export pipeline.
+    let subjectSource: Buffer = subjectBuffer;
+    let subjectRaw: { width: number; height: number; channels: 1 | 2 | 3 | 4 } | null = null;
+    if (
+      transform.brightness !== 0 ||
+      transform.contrast !== 0 ||
+      transform.tone !== 0 ||
+      transform.warmth !== 0
+    ) {
+      const decoded = await sharp(subjectBuffer, {
+        limitInputPixels: MAX_INPUT_PIXELS,
+        failOn: "error",
+      })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      applyColorAdjustmentsToPixels(decoded.data, {
+        brightness: transform.brightness,
+        contrast: transform.contrast,
+        tone: transform.tone,
+        warmth: transform.warmth,
+      });
+      subjectSource = decoded.data;
+      subjectRaw = {
+        width: decoded.info.width,
+        height: decoded.info.height,
+        channels: 4,
+      };
+    }
+
+    let subjectPipeline = sharp(subjectSource, {
+      ...(subjectRaw ? { raw: subjectRaw } : {}),
       limitInputPixels: MAX_INPUT_PIXELS,
       failOn: "error",
     })
@@ -234,53 +269,57 @@ export async function compositeSubjectOnBackground(
 
     const compositeLayers: Array<{ input: Buffer; left: number; top: number }> = [];
 
-    // 5. Optional soft drop shadow built directly from subject alpha channel
-    if (transform.shadowIntensity > 0) {
-      const blurSigma = Math.max(
-        4,
-        Math.min(28, Math.round(Math.min(canvasWidth, canvasHeight) * 0.018)),
-      );
-      const pad = blurSigma * 3;
+    // 5. Optional soft drop shadow built directly from subject alpha channel.
+    //    Shares the exact intensity + blur model with the client preview/export.
+    const shadow = computeCompositeShadow(
+      canvasWidth,
+      canvasHeight,
+      transform.shadowIntensity,
+      transform.shadowBlur,
+    );
+    if (shadow) {
+      const blurSigma = shadow.blur <= 0.6 ? 0 : Math.max(0.5, Math.min(48, shadow.blur / 2));
+      const pad = Math.ceil(blurSigma * 3 + Math.abs(shadow.offsetY));
       const alphaChannel = await sharp(transformedSubject.data)
         .ensureAlpha()
         .extractChannel("alpha")
         .toBuffer();
 
-      const opacityFactor = (transform.shadowIntensity / 100) * 0.58;
-      const dimmedAlpha = await sharp(alphaChannel)
-        .linear(opacityFactor, 0)
+      let shadowAlphaPipeline = sharp(alphaChannel)
+        .linear(shadow.opacity, 0)
         .extend({
           top: pad,
           bottom: pad,
           left: pad,
           right: pad,
           background: { r: 0, g: 0, b: 0, alpha: 0 },
-        })
-        .blur(blurSigma)
-        .toBuffer();
+        });
+      if (blurSigma > 0) {
+        shadowAlphaPipeline = shadowAlphaPipeline.blur(blurSigma);
+      }
+      const dimmedAlpha = await shadowAlphaPipeline.toBuffer();
 
       const shadowWidth = subW + pad * 2;
       const shadowHeight = subH + pad * 2;
 
-      const blackRgb = await sharp({
+      const shadowRgb = await sharp({
         create: {
           width: shadowWidth,
           height: shadowHeight,
           channels: 3,
-          background: { r: 24, g: 18, b: 18 },
+          background: { ...COMPOSITE_SHADOW_RGB },
         },
       })
         .joinChannel(dimmedAlpha)
         .png()
         .toBuffer();
 
-      const shadowOffsetY = Math.round(Math.min(canvasWidth, canvasHeight) * 0.014);
       const clippedShadow = await clipLayerToCanvas(
-        blackRgb,
+        shadowRgb,
         canvasWidth,
         canvasHeight,
         desiredLeft - pad,
-        desiredTop - pad + shadowOffsetY,
+        desiredTop - pad + shadow.offsetY,
       );
       if (clippedShadow) compositeLayers.push(clippedShadow);
     }

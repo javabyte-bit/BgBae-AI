@@ -20,6 +20,19 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Python environments and caches (for the optional rembg service)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+.coverage.*
+coverage/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -33,4 +46,4 @@ dist-ssr
 # Environment secrets
 .env
 .env.*
-!.env.example 
+!.env.example
