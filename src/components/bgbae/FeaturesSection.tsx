@@ -13,7 +13,7 @@ import { BGBAE_EASE, SectionReveal } from "./motion";
 
 const FEATURES = [
   {
-    title: "One-click background removal",
+    title: "Background removal in one click",
     description:
       "Drop a photo and press once. No brushing, no erasing stray pixels, and zero learning curve for busy teams.",
     icon: Sparkles,
@@ -22,9 +22,9 @@ const FEATURES = [
     visual: "gradient",
   },
   {
-    title: "High-quality transparent PNG",
+    title: "High quality transparent PNG",
     description:
-      "True alpha-channel exports ready for Canva, Figma, Shopify, and print layouts with no watermark.",
+      "True alpha channel exports ready for Canva, Figma, Shopify, and print layouts with no watermark.",
     icon: Layers,
     badge: "True Alpha",
     span: "lg:col-span-1",
@@ -33,25 +33,25 @@ const FEATURES = [
   {
     title: "Fast processing",
     description:
-      "Streamlined server-to-workflow pipeline built to return crisp cutouts in seconds, with instant cancellation and retries.",
+      "A streamlined processing pipeline returns crisp cutouts in seconds, with instant cancellation and retries.",
     icon: Zap,
     badge: "Speed",
     span: "lg:col-span-1",
     visual: "plain",
   },
   {
-    title: "E-commerce product photography",
+    title: "Online store product photography",
     description:
-      "Turn studio shots of sneakers, cosmetics, jewelry, and gadgets into marketplace-ready listings with consistent clean backdrops.",
+      "Turn studio shots of sneakers, cosmetics, jewelry, and gadgets into listings ready for marketplaces, with consistent clean backdrops.",
     icon: Camera,
     badge: "Sellers",
     span: "lg:col-span-2",
     visual: "warm",
   },
   {
-    title: "Creator-friendly workflow",
+    title: "A workflow for creators",
     description:
-      "Clipboard paste (Ctrl+V), interactive before/after slider, side-by-side comparison, and background color previews built right in.",
+      "Clipboard paste (Ctrl+V), interactive before and after slider, a view showing both images together, and background color previews built right in.",
     icon: Palette,
     badge: "Creators",
     span: "lg:col-span-2",
@@ -60,7 +60,7 @@ const FEATURES = [
   {
     title: "Secure image handling",
     description:
-      "API keys stay strictly server-side, uploads are verified by magic bytes, temp files auto-clean, and failed jobs never burn credits.",
+      "API keys stay on the server, uploads are verified by file signatures, temporary files are removed automatically, and failed jobs never use credits.",
     icon: Lock,
     badge: "Privacy first",
     span: "lg:col-span-1",

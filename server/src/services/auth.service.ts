@@ -175,7 +175,7 @@ export async function loginUser(
     throw new UnauthorizedError("Incorrect email or password.", "INVALID_CREDENTIALS");
   }
 
-  // No-op for existing accounts; grants the welcome bonus for legacy users.
+  // Creates a zero-bonus credit row when needed; existing balances are preserved.
   await ensureUserCredits(String(user._id));
 
   const tokens = await issueSession(

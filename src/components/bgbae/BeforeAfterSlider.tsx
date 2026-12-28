@@ -105,7 +105,7 @@ export function BeforeAfterSlider({
       ref={containerRef}
       role="slider"
       tabIndex={0}
-      aria-label="Compare original and background-removed image"
+      aria-label="Compare the original image with the image after background removal"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(position)}

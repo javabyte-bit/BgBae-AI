@@ -35,3 +35,7 @@ Create a Google OAuth client in Google Cloud Console and a GitHub OAuth App. Reg
 Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` in `server/.env`. `APP_URL` controls where Google and GitHub callbacks return the browser; use `http://localhost:8080` for local development and your deployed frontend URL in production. For production, set each callback URL to the matching HTTPS API URL and register that exact URL with the provider. The defaults are derived from `API_PUBLIC_URL`.
 
 Existing accounts are never linked by email alone. Sign in to the existing BgBae account first, then use **Connect** in the account menu to explicitly connect Google or GitHub. Google and GitHub sign-in require a provider-confirmed email; GitHub users without a verified email must verify one with GitHub or use the existing email flow.
+
+## Free image credits
+
+Signed-in users receive 3 free image operations per day, and guests receive 2 image attempts per day. Daily allowances reset at midnight UTC and unused daily uses do not carry over. New accounts receive no signup credit. Existing account balances and transaction history are preserved.

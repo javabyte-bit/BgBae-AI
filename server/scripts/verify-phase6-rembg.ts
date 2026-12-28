@@ -297,7 +297,7 @@ async function main(): Promise<void> {
     check("a rembg success never touches a paid provider");
 
     const afterFirst = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFirst.body.credits.availableCredits, 8, "paid credits changed on a free removal");
+    assert.equal(afterFirst.body.credits.availableCredits, 0, "free removal changed the zero paid-credit balance");
     assert.equal(afterFirst.body.credits.dailyFreeUsed, 1);
     check("a successful removal spends the daily-free allowance, not paid credits");
 
@@ -342,7 +342,7 @@ async function main(): Promise<void> {
 
     // -------------------------------------------------- refunds & ledger ---
     const afterFailures = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFailures.body.credits.availableCredits, 8, "a failed removal touched paid credits");
+    assert.equal(afterFailures.body.credits.availableCredits, 0, "a failed removal touched paid credits");
     assert.equal(afterFailures.body.credits.dailyFreeUsed, 1, "a failed removal permanently consumed an allowance");
     check("every failed removal refunds the hold and never permanently deducts");
 
@@ -364,7 +364,7 @@ async function main(): Promise<void> {
     check("GET /api/processing/jobs returns the member's finished jobs");
 
     const finalSummary = await getCreditSummary(userId);
-    assert.equal(finalSummary.availableCredits, 8);
+    assert.equal(finalSummary.availableCredits, 0);
     assert.equal(finalSummary.dailyFreeUsed, 1);
     check("the member's ledger is intact after the full run");
 

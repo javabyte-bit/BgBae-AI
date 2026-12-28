@@ -1,6 +1,6 @@
 /**
  * One-off maintenance script: set the live `signup_bonus_credits` AppSetting row
- * to 8 (the shipped default for new Free signups).
+ * to 0 so new accounts receive no signup credits.
  *
  * It touches ONLY that single setting key and never reads or writes any user's
  * credit balance, so existing users are unaffected. Safe to re-run.
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
 
   try {
     const before = await getSetting("signup_bonus_credits");
-    await setSetting("signup_bonus_credits", 8);
+    await setSetting("signup_bonus_credits", 0);
     const after = await getSetting("signup_bonus_credits");
 
     console.log(`signup_bonus_credits updated: ${before} -> ${after}`);

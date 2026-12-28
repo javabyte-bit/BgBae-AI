@@ -80,7 +80,7 @@ export function FooterSection({ onUploadClick, onOpenAuth }: FooterSectionProps)
                 />
               </a>
               <p className="mt-4 max-w-sm text-sm leading-relaxed text-muted-foreground">
-                A fast, privacy-first AI background removal studio crafted for e-commerce brands,
+                A fast AI background removal studio designed with privacy in mind for online stores,
                 designers, and content creators.
               </p>
               <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1.5 text-xs font-medium text-foreground">
@@ -116,26 +116,16 @@ export function FooterSection({ onUploadClick, onOpenAuth }: FooterSectionProps)
             </div>
 
             <div className="md:col-span-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">Plans</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">Credits</h3>
               <ul className="mt-4 space-y-2.5 text-sm text-muted-foreground">
                 <li>
-                  <a href="#pricing" className="hover:text-coral transition-colors">
-                    Free daily tier
+                  <a href="#how-credits-work" className="hover:text-coral transition-colors">
+                    How free credits work
                   </a>
                 </li>
                 <li>
-                  <a href="#pricing" className="hover:text-coral transition-colors">
-                    Pro subscription
-                  </a>
-                </li>
-                <li>
-                  <a href="#pricing" className="hover:text-coral transition-colors">
-                    Business
-                  </a>
-                </li>
-                <li>
-                  <a href="#pricing" className="hover:text-coral transition-colors">
-                    Credit packs
+                  <a href="#credit-history" className="hover:text-coral transition-colors">
+                    Recent usage history
                   </a>
                 </li>
               </ul>
@@ -146,7 +136,7 @@ export function FooterSection({ onUploadClick, onOpenAuth }: FooterSectionProps)
                 Architecture
               </h3>
               <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                React + TanStack Start frontend communicating securely with a server-side n8n / AI
+                React + TanStack Start frontend communicating securely with an n8n / AI service on the server
                 API endpoint. Protected by Supabase Auth, Drizzle migrations, and Row Level
                 Security.
               </p>

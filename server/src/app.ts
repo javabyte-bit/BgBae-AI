@@ -8,6 +8,8 @@ import morgan from "morgan";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { authRouter } from "./routes/auth.js";
+import { aiRouter } from "./routes/ai.js";
+import { creditsRouter } from "./routes/credits.js";
 import { healthRouter } from "./routes/health.js";
 import { processingRouter } from "./routes/processing.js";
 import { AppError } from "./utils/errors.js";
@@ -72,6 +74,8 @@ export function createApp(): express.Express {
 
   app.use("/api", healthRouter);
   app.use("/api/auth", authRouter);
+  app.use("/api/ai", aiRouter);
+  app.use("/api/credits", creditsRouter);
   app.use("/api/processing", processingRouter);
 
   app.use(notFoundHandler);

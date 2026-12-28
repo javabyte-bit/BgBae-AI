@@ -74,6 +74,14 @@ const EnvSchema = z.object({
   KNOCKOUT_API_URL: optionalUrl,
   KNOCKOUT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(120_000),
 
+  // Cloudflare Workers AI text-to-image generation (server-side only).
+  CLOUDFLARE_ACCOUNT_ID: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  CLOUDFLARE_API_TOKEN: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  CLOUDFLARE_IMAGE_MODEL: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().default("@cf/black-forest-labs/flux-1-schnell"),
+  ),
+
   // --- Phase 5 - Cloudinary storage (optional: results are returned inline when unset) ---
   CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
   CLOUDINARY_API_KEY: z.string().trim().optional(),
@@ -136,6 +144,10 @@ export const env = {
   knockoutToken: raw.KNOCKOUT_TOKEN,
   knockoutApiUrl: raw.KNOCKOUT_API_URL,
   knockoutTimeoutMs: raw.KNOCKOUT_TIMEOUT_MS,
+
+  cloudflareAccountId: raw.CLOUDFLARE_ACCOUNT_ID,
+  cloudflareApiToken: raw.CLOUDFLARE_API_TOKEN,
+  cloudflareImageModel: raw.CLOUDFLARE_IMAGE_MODEL,
 
   cloudinaryCloudName: raw.CLOUDINARY_CLOUD_NAME,
   cloudinaryApiKey: raw.CLOUDINARY_API_KEY,

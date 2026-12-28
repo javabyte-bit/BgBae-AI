@@ -3,6 +3,9 @@ import { ArrowRight, Link2, Menu, Sparkles, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { CreditSnapshot } from "@/lib/credit-data";
+import type { CreditSummaryState } from "@/lib/use-credit-summary";
+import { CreditPopover } from "./CreditPopover";
 import { BGBAE_EASE, BGBAE_SPRING } from "./motion";
 
 interface NavUser {
@@ -13,6 +16,10 @@ interface NavUser {
 
 interface NavbarProps {
   user: NavUser | null;
+  credits: CreditSnapshot | null;
+  creditsStatus: CreditSummaryState["status"];
+  creditsError: string | null;
+  onRetryCredits: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
   onGetStarted: () => void;
@@ -23,10 +30,10 @@ const NAV_LINKS = [
   { label: "Features", href: "#features" },
   { label: "How it works", href: "#how-it-works" },
   { label: "Showcase", href: "#showcase" },
-  { label: "Pricing", href: "#pricing" },
+  { label: "Free credits", href: "#how-credits-work" },
 ];
 
-export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted, onLinkProvider }: NavbarProps) {
+export function Navbar({ user, credits, creditsStatus, creditsError, onRetryCredits, onOpenAuth, onSignOut, onGetStarted, onLinkProvider }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -75,6 +82,13 @@ export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted, onLinkProvid
 
         {/* Desktop CTAs */}
         <div className="hidden md:flex items-center gap-2.5">
+          <CreditPopover
+            credits={credits}
+            status={creditsStatus}
+            error={creditsError}
+            onRetry={onRetryCredits}
+            onOpenAuth={onOpenAuth}
+          />
           {user ? (
             <div className="relative flex items-center gap-2 rounded-full border border-border bg-white pl-1.5 pr-3 py-1 shadow-xs">
               {user.image ? (
@@ -182,6 +196,15 @@ export function Navbar({ user, onOpenAuth, onSignOut, onGetStarted, onLinkProvid
                   {link.label}
                 </a>
               ))}
+              <div className="mt-2">
+                <CreditPopover
+                  credits={credits}
+                  status={creditsStatus}
+                  error={creditsError}
+                  onRetry={onRetryCredits}
+                  onOpenAuth={onOpenAuth}
+                />
+              </div>
               <div className="mt-3 flex flex-col gap-2.5 border-t border-border pt-4">
                 {user ? (
                   <>

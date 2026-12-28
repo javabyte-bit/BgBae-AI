@@ -13,7 +13,7 @@ export type CreditTransactionType = (typeof CREDIT_TRANSACTION_TYPES)[number];
 
 /**
  * Immutable credit ledger. The unique (transactionType, referenceId) index is
- * what makes "welcome credits once" and "one charge per job" enforceable.
+ * what makes each referenced transaction once-only.
  */
 const CreditTransactionSchema = new Schema(
   {

@@ -1,7 +1,6 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { ZodError } from "zod";
 
-import { env } from "../config/env.js";
 import { AppError } from "../utils/errors.js";
 
 /** Catches any request that did not match a route. */
@@ -31,6 +30,24 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
       path: issue.path.join("."),
       message: issue.message,
     }));
+  } else if (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "entity.parse.failed"
+  ) {
+    statusCode = 400;
+    code = "INVALID_JSON";
+    message = "Request body must contain valid JSON.";
+  } else if (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "entity.too.large"
+  ) {
+    statusCode = 413;
+    code = "REQUEST_TOO_LARGE";
+    message = "Request body is too large.";
   } else if (error instanceof AppError) {
     statusCode = error.statusCode;
     code = error.code;
@@ -48,9 +65,5 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
   if (details !== undefined) {
     body.details = details;
   }
-  if (!env.isProduction && statusCode >= 500 && error instanceof Error) {
-    body.stack = error.stack;
-  }
-
   response.status(statusCode).json(body);
 };

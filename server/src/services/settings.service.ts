@@ -3,7 +3,7 @@ import { APP_SETTING_DEFAULTS, AppSetting, type AppSettingKey } from "../models/
 const SETTING_LABELS: Record<AppSettingKey, string> = {
   free_daily_limit: "Free removals per member, per day",
   guest_daily_limit: "Free tries per visitor, per day",
-  signup_bonus_credits: "Bonus credits for new members",
+  signup_bonus_credits: "Legacy signup credits (new grants disabled)",
   result_retention_hours: "Hours a finished image stays downloadable",
 };
 

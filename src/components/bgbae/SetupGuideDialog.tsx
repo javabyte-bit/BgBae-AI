@@ -16,7 +16,7 @@ interface SetupGuideDialogProps {
   missingEnvVars: string[];
 }
 
-const ENV_SNIPPET = `# Server-side only (never prefix with VITE_)
+const ENV_SNIPPET = `# Only on the server (never prefix with VITE_)
 # Option A (Recommended): n8n webhook workflow
 N8N_WEBHOOK_URL=https://your-n8n-instance/webhook/bgbae-remove
 N8N_WEBHOOK_SECRET=your-shared-secret
@@ -24,7 +24,7 @@ N8N_WEBHOOK_SECRET=your-shared-secret
 # Option B (Direct fallback): remove.bg server API key
 REMOVE_BG_API_KEY=your_removebg_api_key
 
-# Optional temporary image handling (auto-deleted after each job)
+# Optional temporary image handling (removed automatically after each job)
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_cloudinary_api_key
 CLOUDINARY_API_SECRET=your_cloudinary_api_secret
@@ -59,7 +59,7 @@ export function SetupGuideDialog({ open, onOpenChange, missingEnvVars }: SetupGu
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             BgBae AI never fakes background removal results or exposes API keys in the browser. Add
-            your server-side environment variables to activate real processing via{" "}
+            your server environment variables to activate real processing via{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-semibold text-foreground">
               /api/remove-background
             </code>

@@ -23,12 +23,16 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { apiErrorFromResponse, apiFetch } from "@/lib/api-client";
+import { renderClientCompositeBlob } from "@/lib/client-composite";
 import {
   DEFAULT_COMPOSITE_TRANSFORM,
   formatBytes,
+  sanitizeCompositeFilename,
   sanitizeDownloadFilename,
+  uint8ToBase64,
   validateImageFileMeta,
 } from "@/lib/image-validation";
+import { AIBackgroundGenerator } from "./AIBackgroundGenerator";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { BGBAE_EASE, BGBAE_SPRING, SectionReveal } from "./motion";
 import {
@@ -38,7 +42,7 @@ import {
 import { SetupGuideDialog } from "./SetupGuideDialog";
 import { UploadSlotCard, type SelectedAsset } from "./UploadSlotCard";
 
-export type WorkspaceMode = "remove-background" | "replace-background";
+export type WorkspaceMode = "remove-background" | "replace-background" | "generate-background";
 type WorkspacePhase = "idle" | "ready" | "processing" | "success" | "error";
 type ResultViewMode = "slider" | "cutout" | "original" | "side-by-side";
 
@@ -71,14 +75,6 @@ interface BackdropPreset {
   className: string;
 }
 
-function liveProviderLabel(provider: BackendStatus["provider"]): string {
-  if (provider === "n8n") return "n8n workflow";
-  if (provider === "bria") return "Bria";
-  if (provider === "rembg") return "rembg";
-  if (provider === "knockout") return "Knockout API";
-  return "remove.bg API";
-}
-
 const BACKDROP_PRESETS: BackdropPreset[] = [
   { id: "transparent", label: "Transparent", className: "checkerboard-subtle" },
   { id: "white", label: "Pure White", className: "bg-white" },
@@ -104,9 +100,10 @@ const REPLACE_STAGES = [
 
 interface WorkspaceSectionProps {
   externalFile: { file: File; nonce: number } | null;
+  onCreditsChanged?: () => void;
 }
 
-export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
+export function WorkspaceSection({ externalFile, onCreditsChanged }: WorkspaceSectionProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -332,10 +329,10 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
           if (mode === "remove-background") {
             loadSingleFile(pasted);
             toast.success("Image pasted into Remove Background workspace");
-          } else if (!subjectAsset) {
+          } else if (mode === "replace-background" && !subjectAsset) {
             loadAssetIntoSlot(pasted, "subject");
             toast.success("Image pasted as Subject image");
-          } else {
+          } else if (mode === "replace-background") {
             loadAssetIntoSlot(pasted, "background");
             toast.success("Image pasted as New Background image");
           }
@@ -346,6 +343,81 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [mode, subjectAsset, loadSingleFile, loadAssetIntoSlot]);
+
+  const canApplyGeneratedBackground = Boolean(
+    (replaceResult && subjectAsset) ||
+      (phase === "success" && result && selectedFile && originalUrl),
+  );
+
+  const handleApplyGeneratedBackground = async (file: File) => {
+    const useExistingComposite = Boolean(replaceResult && subjectAsset);
+    const cutoutUrl = useExistingComposite
+      ? replaceResult!.subjectPngDataUrl
+      : phase === "success" && result
+        ? result.blobUrl
+        : null;
+    const currentSubject = useExistingComposite
+      ? subjectAsset
+      : selectedFile && originalUrl
+        ? { file: selectedFile, previewUrl: originalUrl, dimensions }
+        : null;
+
+    if (!cutoutUrl || !currentSubject) {
+      throw new Error("First create a cutout in Remove Background or Replace Background.");
+    }
+
+    const subjectPreviewUrl = useExistingComposite
+      ? currentSubject.previewUrl
+      : URL.createObjectURL(currentSubject.file);
+    const backgroundUrl = URL.createObjectURL(file);
+    let keepSubjectPreview = useExistingComposite;
+
+    try {
+      const composite = await renderClientCompositeBlob({
+        subjectSrc: cutoutUrl,
+        backgroundSrc: backgroundUrl,
+        transform: DEFAULT_COMPOSITE_TRANSFORM,
+        outputFormat: "png",
+        jpegQuality: 92,
+      });
+      const compositeDataUrl = `data:${composite.mimeType};base64,${uint8ToBase64(new Uint8Array(await composite.blob.arrayBuffer()))}`;
+
+      if (!useExistingComposite) {
+        setSubjectAsset((previous) => {
+          if (previous?.previewUrl) URL.revokeObjectURL(previous.previewUrl);
+          return { file: currentSubject.file, previewUrl: subjectPreviewUrl, dimensions };
+        });
+        keepSubjectPreview = true;
+      }
+      setBackgroundAsset((previous) => {
+        if (previous?.previewUrl) URL.revokeObjectURL(previous.previewUrl);
+        return { file, previewUrl: backgroundUrl, dimensions: null };
+      });
+      setReplaceResult({
+        compositeDataUrl,
+        subjectPngDataUrl: cutoutUrl,
+        width: composite.width,
+        height: composite.height,
+        mimeType: composite.mimeType,
+        outputFormat: "png",
+        downloadName: sanitizeCompositeFilename(currentSubject.file.name, "png"),
+        processingMs: 0,
+        compositeMs: 0,
+        provider: "existing cutout",
+        compositingEngine: "browser canvas",
+      });
+      setReplaceError(null);
+      setSubjectError(null);
+      setBackgroundError(null);
+      setReplacePhase("success");
+      setMode("replace-background");
+      toast.success("Generated background applied to your existing cutout. No removal credits were used.");
+    } catch (error) {
+      URL.revokeObjectURL(backgroundUrl);
+      if (!keepSubjectPreview) URL.revokeObjectURL(subjectPreviewUrl);
+      throw error;
+    }
+  };
 
   const handleResetSingle = () => {
     abortRef.current?.abort();
@@ -416,6 +488,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
               }
             : { code: apiError.code, message: apiError.message },
         );
+        onCreditsChanged?.();
         return;
       }
 
@@ -445,12 +518,14 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
         sizeBytes: blob.size,
       });
       setPhase("success");
+      onCreditsChanged?.();
       setViewMode("slider");
       toast.success("Background removed! Your transparent PNG is ready.");
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setPhase("ready");
         toast.info("Processing cancelled.");
+        onCreditsChanged?.();
         return;
       }
       setPhase("error");
@@ -458,6 +533,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
         code: "NETWORK_ERROR",
         message: "Could not reach the background removal service. Please try again.",
       });
+      onCreditsChanged?.();
     }
   };
 
@@ -522,6 +598,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
               }
             : { code: apiError.code, message: apiError.message },
         );
+        onCreditsChanged?.();
         return;
       }
 
@@ -535,17 +612,20 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
           code: "PROCESSING_ERROR",
           message: "Could not replace background. No credits were consumed.",
         });
+        onCreditsChanged?.();
         return;
       }
 
       setActiveStageIdx(REPLACE_STAGES.length - 1);
       setReplaceResult(data);
       setReplacePhase("success");
+      onCreditsChanged?.();
       toast.success("Background replaced! You can now adjust position & size freely.");
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setReplacePhase("ready");
         toast.info("Processing cancelled.");
+        onCreditsChanged?.();
         return;
       }
       setReplacePhase("error");
@@ -553,6 +633,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
         code: "NETWORK_ERROR",
         message: "Network error while contacting the server. No credits were consumed.",
       });
+      onCreditsChanged?.();
     }
   };
 
@@ -580,7 +661,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
       className="relative scroll-mt-20 py-16 sm:py-24 bg-white border-y border-border/80"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        {/* Heading + live backend status */}
+        {/* Heading and workspace setup status */}
         <SectionReveal className="text-center">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-3.5 py-1 text-xs font-semibold text-coral">
             <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -592,19 +673,12 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-base text-muted-foreground">
             Export a crisp transparent PNG or combine your isolated subject with any new background
-            image — powered by a single AI API call and Sharp server-side compositing.
+            image — powered by a single AI API call and Sharp compositing on the server.
           </p>
 
-          {/* Honest backend connectivity indicator */}
-          {status && (
+          {status && (!status.configured || (!status.compositingAvailable && mode === "replace-background")) && (
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {status.configured ? (
-                <div className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/8 px-3.5 py-1.5 text-xs font-semibold text-success">
-                  <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
-                  Live API ready ({liveProviderLabel(status.provider)}
-                  {status.compositingAvailable ? " + Sharp compositing" : ""})
-                </div>
-              ) : (
+              {!status.configured && (
                 <button
                   type="button"
                   onClick={() => setSetupOpen(true)}
@@ -625,8 +699,8 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
             </div>
           )}
 
-          {/* Mode A / Mode B Switcher */}
-          <div className="mt-7 inline-flex items-center gap-1 rounded-2xl border border-border bg-background p-1.5 shadow-xs">
+          {/* Workspace modes */}
+          <div className="mt-7 inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-border bg-background p-1.5 shadow-xs">
             {(
               [
                 {
@@ -639,6 +713,11 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
                   label: "Replace Background",
                   icon: Layers,
                   badge: "New",
+                },
+                {
+                  id: "generate-background",
+                  label: "Generate Background",
+                  icon: ImagePlus,
                 },
               ] as const
             ).map((tab) => {
@@ -792,7 +871,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
 
                         <p className="mt-6 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                           <ShieldCheck className="h-3.5 w-3.5 text-coral" aria-hidden="true" />
-                          Validated client &amp; server-side · Images are never stored permanently
+                          Validated in your browser and on the server · Images are never stored permanently
                         </p>
                       </motion.div>
                     )}
@@ -1294,7 +1373,7 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
                             Creating your new composite...
                           </h3>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            Elapsed time: {elapsedSec.toFixed(1)}s · Processing securely server-side
+                            Elapsed time: {elapsedSec.toFixed(1)}s · Processing securely on the server
                           </p>
 
                           {/* Honest stage checklist */}
@@ -1424,6 +1503,12 @@ export function WorkspaceSection({ externalFile }: WorkspaceSectionProps) {
                 </motion.div>
               )}
             </AnimatePresence>
+            <div className={mode === "generate-background" ? "block" : "hidden"}>
+              <AIBackgroundGenerator
+                canApplyBackground={canApplyGeneratedBackground}
+                onApplyBackground={handleApplyGeneratedBackground}
+              />
+            </div>
           </div>
         </SectionReveal>
       </div>

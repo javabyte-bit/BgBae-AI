@@ -260,7 +260,7 @@ async function main(): Promise<void> {
   const { ensureDefaultSettings } = await import("../src/services/settings.service.js");
   const { User } = await import("../src/models/User.js");
   const { ProcessingJob } = await import("../src/models/ProcessingJob.js");
-  const { getCreditSummary } = await import("../src/services/credit.service.js");
+  const { addCredits, getCreditSummary } = await import("../src/services/credit.service.js");
 
   await connectDatabase(process.env["MONGODB_URI"]!);
   await ensureDefaultSettings();
@@ -341,7 +341,7 @@ async function main(): Promise<void> {
 
     // Exactly one deduction.
     const afterFirst = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFirst.body.credits.availableCredits, 8);
+    assert.equal(afterFirst.body.credits.availableCredits, 0);
     assert.equal(afterFirst.body.credits.dailyFreeUsed, 1);
     check("a successful removal deducts exactly once (daily-free), not paid credits");
 
@@ -413,7 +413,7 @@ async function main(): Promise<void> {
 
     mode = "ok";
     const afterFailures = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFailures.body.credits.availableCredits, 8, "a failed removal touched paid credits");
+    assert.equal(afterFailures.body.credits.availableCredits, 0, "a failed removal touched paid credits");
     assert.equal(afterFailures.body.credits.dailyFreeUsed, 1, "a failed removal permanently consumed an allowance");
     check("every failed removal refunds the hold and never permanently deducts");
 
@@ -429,15 +429,22 @@ async function main(): Promise<void> {
     const ok3 = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "free3.png"), jar);
     assert.equal(ok2.status, 200);
     assert.equal(ok3.status, 200);
+    await addCredits({
+      userId,
+      amount: 1,
+      transactionType: "purchase",
+      referenceId: "verify_paid_tier_credit",
+      description: "Verification paid-tier fixture",
+    });
     const beforePaid = await getJson(base, "/api/auth/me", jar);
     assert.equal(beforePaid.body.credits.dailyFreeUsed, 3);
-    assert.equal(beforePaid.body.credits.availableCredits, 8);
+    assert.equal(beforePaid.body.credits.availableCredits, 1);
 
     const ok4 = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "paid1.png"), jar);
     assert.equal(ok4.status, 200);
     assert.equal(ok4.headers.get("x-bgbae-credit-source"), "credits");
     const afterPaid = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterPaid.body.credits.availableCredits, 7, "the paid removal did not deduct exactly one credit");
+    assert.equal(afterPaid.body.credits.availableCredits, 0, "the paid removal did not deduct exactly one credit");
     assert.equal(afterPaid.body.credits.dailyFreeUsed, 3);
     check("successful processing deducts credits exactly once (exhausts free tier, then -1 paid)");
 
@@ -453,7 +460,7 @@ async function main(): Promise<void> {
     check("no fallback provider was contacted during the entire run");
 
     const finalSummary = await getCreditSummary(userId);
-    assert.equal(finalSummary.availableCredits, 7);
+    assert.equal(finalSummary.availableCredits, 0);
     assert.equal(finalSummary.dailyFreeUsed, 3);
     check("the member's ledger is intact after the full run");
 

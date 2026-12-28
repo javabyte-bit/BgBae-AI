@@ -12,6 +12,8 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 
+import { parseCreditSnapshot } from "../../src/lib/credit-data.ts";
+
 import { MongoMemoryServer } from "mongodb-memory-server";
 import sharp from "sharp";
 
@@ -58,14 +60,18 @@ async function getJson(
   base: string,
   path: string,
   jar?: CookieJar,
-): Promise<{ status: number; body: any }> {
+): Promise<{ status: number; contentType: string | null; body: any }> {
   const response = await fetch(`${base}${path}`, {
     headers: jar && jar.size > 0 ? { cookie: cookieHeader(jar) } : {},
     redirect: "manual",
   });
 
   if (jar) storeCookies(jar, response);
-  return { status: response.status, body: await response.json().catch(() => null) };
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type"),
+    body: await response.json().catch(() => null),
+  };
 }
 
 async function postForm(
@@ -171,7 +177,7 @@ async function main(): Promise<void> {
   const { ensureDefaultSettings } = await import("../src/services/settings.service.js");
   const { User } = await import("../src/models/User.js");
   const { ProcessingJob } = await import("../src/models/ProcessingJob.js");
-  const { getCreditSummary } = await import("../src/services/credit.service.js");
+  const { addCredits, getCreditSummary } = await import("../src/services/credit.service.js");
 
   await connectDatabase(process.env["MONGODB_URI"]!);
   await ensureDefaultSettings();
@@ -223,6 +229,37 @@ async function main(): Promise<void> {
     const userId = String(user!._id);
     check("a signed-in member can register and receives a session");
 
+    const initialCredits = await getJson(base, "/api/credits/summary", jar);
+    assert.equal(initialCredits.status, 200);
+    assert.match(initialCredits.contentType ?? "", /application\/json/i);
+    assert.ok(jar.size > 0, "authenticated request is missing the session cookie jar");
+    assert.equal(initialCredits.body.accountType, "member");
+    assert.equal(initialCredits.body.freeDailyLimit, 3);
+    assert.equal(initialCredits.body.guestDailyLimit, 2);
+    assert.equal(initialCredits.body.signupBonusCredits, 0);
+    assert.equal(initialCredits.body.dailyFreeRemaining, 3);
+    assert.equal(initialCredits.body.availableCredits, 0);
+    assert.ok(Number.isFinite(Date.parse(initialCredits.body.nextResetAt)));
+    assert.doesNotThrow(() => parseCreditSnapshot(initialCredits.body));
+    assert.deepEqual(Object.keys(initialCredits.body).sort(), [
+      "accountType",
+      "availableCredits",
+      "dailyFreeRemaining",
+      "dailyFreeUsed",
+      "failedImageCreditCost",
+      "freeDailyLimit",
+      "guestDailyLimit",
+      "nextResetAt",
+      "ok",
+      "recentUsage",
+      "resetTimeZone",
+      "signupBonusCredits",
+      "successfulImageAccountCreditCost",
+      "totalAccountCreditsUsed",
+      "totalImageCreditsUsed",
+    ].sort());
+    check("credit summary reports live member limits, zero signup credits, and a verifiable reset");
+
     // --------------------------------------------------- successful removal --
     const ok1 = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng), jar);
     assert.equal(ok1.status, 200, `expected 200, got ${ok1.status}`);
@@ -240,9 +277,34 @@ async function main(): Promise<void> {
     check("the provider receives the subject image and the shared secret, nothing more");
 
     const afterFirst = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFirst.body.credits.availableCredits, 8, "paid credits changed on a free removal");
+    assert.equal(afterFirst.body.credits.availableCredits, 0, "free removal changed the zero paid-credit balance");
     assert.equal(afterFirst.body.credits.dailyFreeUsed, 1);
     check("a successful removal spends the daily-free allowance, not paid credits");
+
+    const afterFirstRemoval = await getJson(base, "/api/credits/summary", jar);
+    assert.equal(afterFirstRemoval.body.dailyFreeRemaining, 2);
+    assert.equal(afterFirstRemoval.body.availableCredits, 0);
+    assert.equal(afterFirstRemoval.body.totalImageCreditsUsed, 1);
+    assert.equal(afterFirstRemoval.body.recentUsage[0].status, "succeeded");
+    assert.deepEqual(Object.keys(afterFirstRemoval.body.recentUsage[0]).sort(), [
+      "createdAt", "filename", "source", "status",
+    ].sort());
+    assert.doesNotThrow(() => parseCreditSnapshot(afterFirstRemoval.body));
+    check("credit summary refreshes after image use and includes recent image history");
+
+    const legacyJob = await ProcessingJob.collection.insertOne({
+      userId: user!._id,
+      originalImage: { mimeType: "image/png", bytes: 12 },
+      status: "succeeded",
+    });
+    const withLegacyUsage = await getJson(base, "/api/credits/summary", jar);
+    const parsedLegacySummary = parseCreditSnapshot(withLegacyUsage.body);
+    const legacyUsageEntry = parsedLegacySummary.recentUsage.find((entry) => entry.source === null);
+    assert.ok(legacyUsageEntry, "legacy usage entry should be preserved with nullable metadata");
+    assert.equal(legacyUsageEntry.filename, "Image operation");
+    assert.equal(legacyUsageEntry.createdAt, null);
+    await ProcessingJob.collection.deleteOne({ _id: legacyJob.insertedId });
+    check("legacy image history with missing optional metadata still satisfies the shared contract");
 
     // ------------------------------------------------------- upload guards ---
     const badType = new FormData();
@@ -298,6 +360,14 @@ async function main(): Promise<void> {
     assert.equal(afterComposites.body.credits.dailyFreeUsed, 3, "daily-free allowance did not track 3 removals");
     check("each successful removal advances the daily-free counter exactly once");
 
+    await addCredits({
+      userId,
+      amount: 1,
+      transactionType: "purchase",
+      referenceId: "verify_refund_credit",
+      description: "Verification refund fixture",
+    });
+
     // --------------------------------------------------- failure → refund ---
     providerMode = "fail";
     const failed = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "boom.png"), jar);
@@ -305,7 +375,7 @@ async function main(): Promise<void> {
     providerMode = "ok";
 
     const afterFailure = await getJson(base, "/api/auth/me", jar);
-    assert.equal(afterFailure.body.credits.availableCredits, 8, "the held paid credit was not refunded");
+    assert.equal(afterFailure.body.credits.availableCredits, 1, "the held paid credit was not refunded");
     assert.equal(afterFailure.body.credits.dailyFreeUsed, 3, "a failed removal permanently consumed an allowance");
     check("a failed removal refunds the hold and never permanently deducts");
 
@@ -339,6 +409,32 @@ async function main(): Promise<void> {
 
     // ------------------------------------------------------ guest allowance --
     const anonymous: CookieJar = new Map();
+    const initialGuestCredits = await getJson(base, "/api/credits/summary", anonymous);
+    assert.equal(initialGuestCredits.status, 200);
+    assert.match(initialGuestCredits.contentType ?? "", /application\/json/i);
+    assert.equal(anonymous.size, 0, "guest request unexpectedly has an authenticated session cookie");
+    assert.equal(initialGuestCredits.body.accountType, "guest");
+    assert.equal(initialGuestCredits.body.guestDailyLimit, 2);
+    assert.equal(initialGuestCredits.body.guestDailyRemaining, 2);
+    assert.doesNotThrow(() => parseCreditSnapshot(initialGuestCredits.body));
+    assert.deepEqual(Object.keys(initialGuestCredits.body).sort(), [
+      "accountType",
+      "availableCredits",
+      "failedImageCreditCost",
+      "freeDailyLimit",
+      "guestDailyLimit",
+      "guestDailyRemaining",
+      "guestDailyUsed",
+      "nextResetAt",
+      "ok",
+      "recentUsage",
+      "resetTimeZone",
+      "signupBonusCredits",
+      "successfulImageAccountCreditCost",
+      "totalAccountCreditsUsed",
+      "totalImageCreditsUsed",
+    ].sort());
+    check("credit summary reports the live guest allowance without inventing an account balance");
     const guestOne = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "g1.png"), anonymous);
     const guestTwo = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "g2.png"), anonymous);
     const guestThree = await postForm(base, "/api/processing/remove-background", pngForm(subjectPng, "g3.png"), anonymous);
@@ -351,7 +447,7 @@ async function main(): Promise<void> {
     check("a signed-out visitor gets 2 free removals per day, then is blocked");
 
     const finalSummary = await getCreditSummary(userId);
-    assert.equal(finalSummary.availableCredits, 8);
+    assert.equal(finalSummary.availableCredits, 1);
     assert.equal(finalSummary.dailyFreeUsed, 3);
     check("the member's ledger is intact after the full run");
 

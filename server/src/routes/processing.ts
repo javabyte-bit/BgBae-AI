@@ -123,7 +123,7 @@ function limitMessage(result: Extract<BeginJobResult, { ok: false }>): AppError 
       );
     case "insufficient_credits":
       return new AppError(
-        "You're out of credits for today. Add credits or come back tomorrow for free daily removals.",
+        "You've used all your available image credits and daily free removals. Your free allowance resets at UTC midnight.",
         429,
         "INSUFFICIENT_CREDITS",
       );

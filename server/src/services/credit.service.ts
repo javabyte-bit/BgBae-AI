@@ -1,10 +1,11 @@
 import { CreditTransaction, type CreditTransactionType } from "../models/CreditTransaction.js";
+import { SIGNUP_BONUS_CREDITS } from "../models/AppSetting.js";
 import { GuestUsage } from "../models/GuestUsage.js";
 import { ProcessingJob, type CreditSource } from "../models/ProcessingJob.js";
 import { UserCredits } from "../models/UserCredits.js";
 import { todayUtcDateKey } from "../utils/dates.js";
 import { isDuplicateKeyError } from "../utils/errors.js";
-import { getSetting, getSettings } from "./settings.service.js";
+import { getSettings } from "./settings.service.js";
 
 /** A job that never completed after this long is abandoned and refunded. */
 const STALE_JOB_MS = 10 * 60 * 1000;
@@ -26,26 +27,21 @@ export type CreditSummary = {
   dailyFreeLimit: number;
   dailyFreeUsed: number;
   dailyFreeRemaining: number;
+  totalCreditsUsed: number;
 };
 
 /**
- * Mirrors the SQL `ensure_user`: creates the credit row with the signup bonus
- * exactly once, and records a single `signup_bonus` ledger entry. Safe to call
- * on every login — the unique (transactionType, referenceId) index keeps the
- * welcome grant idempotent.
+ * Creates a zero-bonus credit row once for new users. Existing credit rows are
+ * preserved, and this remains safe to call on every login.
  */
 export async function ensureUserCredits(userId: string): Promise<void> {
-  const bonus = await getSetting("signup_bonus_credits");
-
-  let created = false;
-
   try {
-    const result = await UserCredits.updateOne(
+    await UserCredits.updateOne(
       { userId },
       {
         $setOnInsert: {
           userId,
-          availableCredits: bonus,
+          availableCredits: SIGNUP_BONUS_CREDITS,
           totalCreditsUsed: 0,
           dailyFreeUsed: 0,
           dailyFreeDate: todayUtcDateKey(),
@@ -54,23 +50,8 @@ export async function ensureUserCredits(userId: string): Promise<void> {
       { upsert: true },
     );
 
-    created = result.upsertedCount > 0;
   } catch (error) {
     // Lost an upsert race against the unique userId index: the row exists.
-    if (!isDuplicateKeyError(error)) throw error;
-  }
-
-  if (!created || bonus <= 0) return;
-
-  try {
-    await CreditTransaction.create({
-      userId,
-      transactionType: "signup_bonus",
-      amount: bonus,
-      description: "Welcome credits",
-      referenceId: String(userId),
-    });
-  } catch (error) {
     if (!isDuplicateKeyError(error)) throw error;
   }
 }
@@ -334,5 +315,6 @@ export async function getCreditSummary(userId: string): Promise<CreditSummary> {
     dailyFreeLimit: limits.free_daily_limit,
     dailyFreeUsed,
     dailyFreeRemaining: Math.max(limits.free_daily_limit - dailyFreeUsed, 0),
+    totalCreditsUsed: credits?.totalCreditsUsed ?? 0,
   };
 }

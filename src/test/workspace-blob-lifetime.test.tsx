@@ -102,12 +102,88 @@ describe("WorkspaceSection — object URL lifetime", () => {
     expect(screen.getAllByText(/600 × 450 px/)).toHaveLength(2);
   });
 
-  it("displays the actual active backend provider label for knockout instead of remove.bg", async () => {
+  it("keeps backend capability checks without showing a provider status badge", async () => {
     render(<WorkspaceSection externalFile={null} />);
 
     await waitFor(() =>
-      expect(screen.getByText(/Live API ready \(Knockout API \+ Sharp compositing\)/i)).toBeInTheDocument(),
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/processing/capabilities",
+        expect.objectContaining({ credentials: "include" }),
+      ),
     );
-    expect(screen.queryByText(/remove\.bg API/i)).toBeNull();
+    expect(screen.queryByText(/Live API ready/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Knockout API \+ Sharp compositing/i)).not.toBeInTheDocument();
+  });
+
+  it("refreshes credits after a successful image removal", async () => {
+    const onCreditsChanged = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/api/processing/remove-background")) {
+        return new Response(new Uint8Array([137, 80, 78, 71]), {
+          status: 200,
+          headers: { "content-type": "image/png", "x-bgbae-provider": "knockout" },
+        });
+      }
+      return new Response(JSON.stringify({
+        configured: true,
+        provider: "knockout",
+        cloudinaryConfigured: false,
+        compositingAvailable: true,
+        compositingEngine: "sharp",
+        missingEnvVars: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <WorkspaceSection
+        externalFile={{ file: new File(["image"], "photo.png", { type: "image/png" }), nonce: 1 }}
+        onCreditsChanged={onCreditsChanged}
+      />,
+    );
+
+    await waitFor(() => expect(createdImages).toHaveLength(1));
+    await act(async () => { createdImages[0]?.onload?.(); });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove background" }));
+
+    await waitFor(() => expect(onCreditsChanged).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/processing/remove-background",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("refreshes credits after a failed image removal so backend refunds are visible", async () => {
+    const onCreditsChanged = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/api/processing/remove-background")) {
+        return new Response(JSON.stringify({ ok: false, code: "PROVIDER_ERROR", error: "Provider failed; credits refunded." }), {
+          status: 502,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({
+        configured: true,
+        provider: "knockout",
+        cloudinaryConfigured: false,
+        compositingAvailable: true,
+        compositingEngine: "sharp",
+        missingEnvVars: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <WorkspaceSection
+        externalFile={{ file: new File(["image"], "photo.png", { type: "image/png" }), nonce: 1 }}
+        onCreditsChanged={onCreditsChanged}
+      />,
+    );
+
+    await waitFor(() => expect(createdImages).toHaveLength(1));
+    await act(async () => { createdImages[0]?.onload?.(); });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove background" }));
+
+    await waitFor(() => expect(onCreditsChanged).toHaveBeenCalledTimes(1));
   });
 });

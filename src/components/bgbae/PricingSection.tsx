@@ -65,7 +65,7 @@ export function PricingSection({ onStartFree }: PricingSectionProps) {
             <span className="text-brand-gradient">actually succeeds</span>
           </h2>
           <p className="mt-3 text-base text-muted-foreground">
-            Start with {limits.freeDailyLimit} free daily removals after sign-in (and{" "}
+            Start with {limits.freeDailyLimit} free daily removals after you sign in (and{" "}
             {limits.guestDailyLimit} guest tries/day). Failed jobs never consume credits.
           </p>
           {source === "supabase" && (
@@ -123,7 +123,7 @@ export function PricingSection({ onStartFree }: PricingSectionProps) {
                   </p>
                 ) : (
                   <p className="mt-1.5 text-xs font-semibold text-muted-foreground">
-                    {limits.freeDailyLimit} free/day · {limits.signupBonusCredits} signup bonus
+                    {limits.freeDailyLimit} free image operations/day
                   </p>
                 )}
 
@@ -167,7 +167,7 @@ export function PricingSection({ onStartFree }: PricingSectionProps) {
           })}
         </div>
 
-        {/* One-time credit packs */}
+        {/* One time credit packs */}
         {creditPacks.length > 0 && (
           <SectionReveal delay={0.14} className="mt-12">
             <div className="rounded-3xl border border-border bg-muted/45 p-6 sm:p-8">
@@ -178,7 +178,7 @@ export function PricingSection({ onStartFree }: PricingSectionProps) {
                   </span>
                   <div>
                     <h3 className="text-lg font-bold text-foreground">
-                      Pay-as-you-go credit packs
+                      Credit packs you can pay for as you go
                     </h3>
                     <p className="text-xs sm:text-sm text-muted-foreground">
                       No monthly commitment. Credits never expire and only deduct on success.
@@ -244,7 +244,7 @@ export function PricingSection({ onStartFree }: PricingSectionProps) {
                 <span>{selectedPlan.name}</span>
                 <span>
                   {formatPlanPrice(selectedPlan.price, selectedPlan.currency)}
-                  {selectedPlan.billingInterval === "month" ? " / mo" : " one-time"}
+                  {selectedPlan.billingInterval === "month" ? " / mo" : " one time"}
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-muted-foreground">

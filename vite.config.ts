@@ -48,7 +48,9 @@ export default defineConfig({
       // by the app, so they are deliberately left out of the proxy map.
       proxy: {
         "/api/auth": apiProxy(),
+        "/api/credits": apiProxy(),
         "/api/processing": apiProxy(),
+        "/api/ai": apiProxy(),
         "/api/health": apiProxy(),
       },
     },

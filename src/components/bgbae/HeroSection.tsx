@@ -52,7 +52,7 @@ export function HeroSection({ onUploadClick, onQuickFileSelect }: HeroSectionPro
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-gradient text-white">
               <Sparkles className="h-3 w-3" aria-hidden="true" />
             </span>
-            One-click AI background removal for creators &amp; brands
+            AI background removal in one click for creators &amp; brands
           </motion.div>
 
           <h1 className="mt-6 text-[2.55rem] leading-[1.06] font-extrabold tracking-tight text-foreground sm:text-6xl lg:text-[4.15rem]">
@@ -76,8 +76,8 @@ export function HeroSection({ onUploadClick, onQuickFileSelect }: HeroSectionPro
             transition={{ duration: 0.55, delay: 0.58, ease: BGBAE_EASE }}
             className="mx-auto mt-6 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg lg:mx-0"
           >
-            Drop in any product photo, portrait, or creator shot and get a crisp, edge-perfect
-            transparent PNG in seconds — built for clean e-commerce catalogs, thumbnails, and social
+            Drop in any product photo, portrait, or creator shot and get a crisp transparent PNG with
+            clean edges in seconds — built for online store catalogs, thumbnails, and social
             campaigns.
           </motion.p>
 
@@ -204,7 +204,7 @@ export function HeroSection({ onUploadClick, onQuickFileSelect }: HeroSectionPro
               </span>
               <div className="text-left leading-tight">
                 <p className="text-[11px] font-bold text-foreground">Crisp edges</p>
-                <p className="text-[10px] text-muted-foreground">E-commerce ready</p>
+                <p className="text-[10px] text-muted-foreground">Ready for online stores</p>
               </div>
             </FloatingBadge>
 

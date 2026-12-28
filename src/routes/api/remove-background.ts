@@ -286,7 +286,7 @@ export const Route = createFileRoute("/api/remove-background")({
                   reason === "already_processing"
                     ? "Another image is still processing on your account. Please wait a moment."
                     : reason === "insufficient_credits"
-                      ? "You're out of credits for today. Add credits or come back tomorrow for free daily removals."
+                      ? "You've used all your available image credits and daily free removals. Your free allowance resets at UTC midnight."
                       : "You've reached today's free visitor limit. Sign in for more free daily removals.";
                 return jsonError(429, reason.toUpperCase(), message);
               }

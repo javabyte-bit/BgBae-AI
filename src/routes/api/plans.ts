@@ -73,8 +73,7 @@ export const Route = createFileRoute("/api/plans")({
           const limits: AppLimits = {
             freeDailyLimit: settingsMap.get("free_daily_limit") ?? DEFAULT_APP_LIMITS.freeDailyLimit,
             guestDailyLimit: settingsMap.get("guest_daily_limit") ?? DEFAULT_APP_LIMITS.guestDailyLimit,
-            signupBonusCredits:
-              settingsMap.get("signup_bonus_credits") ?? DEFAULT_APP_LIMITS.signupBonusCredits,
+            signupBonusCredits: DEFAULT_APP_LIMITS.signupBonusCredits,
             resultRetentionHours:
               settingsMap.get("result_retention_hours") ?? DEFAULT_APP_LIMITS.resultRetentionHours,
           };

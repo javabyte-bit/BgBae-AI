@@ -21,14 +21,14 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
   {
     id: "sneakers",
     label: "Sneakers",
-    category: "E-commerce Footwear",
+    category: "Online store footwear",
     headline: "Crisp soles, laces & textured suede",
     summary:
       "Separate footwear from busy warm studio backdrops so every colorway slots straight into clean product grids and ad banners.",
     beforeSrc: "/showcase/sneaker-before.png",
     afterSrc: "/showcase/sneaker-after.png",
     icon: Sparkles,
-    stats: ["Pixel-aligned edges", "Zero white halo", "Transparent PNG"],
+    stats: ["Precise edges", "Zero white halo", "Transparent PNG"],
   },
   {
     id: "skincare",
@@ -36,7 +36,7 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
     category: "Beauty & Cosmetics",
     headline: "Clean amber glass & matte labels",
     summary:
-      "Keep subtle bottle contours and dropper silhouettes razor-sharp for launch pages, comparison graphics, and retail mockups.",
+      "Keep subtle bottle contours and dropper silhouettes crisp for launch pages, comparison graphics, and retail mockups.",
     beforeSrc: "/showcase/serum-before.png",
     afterSrc: "/showcase/serum-after.png",
     icon: Droplets,
@@ -52,7 +52,7 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
     beforeSrc: "/showcase/headphones-before.png",
     afterSrc: "/showcase/headphones-after.png",
     icon: Headphones,
-    stats: ["Inner-loop cutout", "Rose-gold sheen intact", "No watermark"],
+    stats: ["Inner loop cutout", "Rose gold sheen intact", "No watermark"],
   },
 ];
 
@@ -83,7 +83,7 @@ export function ShowcaseSection() {
           </h2>
           <p className="mt-3 text-base text-muted-foreground">
             Drag the slider or use arrow keys to compare each sample original against its
-            transparent-background PNG cutout.
+            transparent PNG cutout.
           </p>
         </SectionReveal>
 

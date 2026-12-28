@@ -3,7 +3,7 @@
  *
  * Boots the real Express app against a throwaway in-memory MongoDB and drives
  * the auth + credit flows over actual HTTP, asserting the behaviours the
- * migration brief calls out: welcome credits once, session cookies, refresh
+ * migration brief calls out: zero signup credits, session cookies, refresh
  * rotation + reuse detection, email verification, password reset, daily-free →
  * paid-credit fallback, refunds on failure, once-only credit grants, and no
  * concurrent double-spend.
@@ -207,8 +207,8 @@ async function main(): Promise<void> {
     const googleUser = await User.findOne({ googleId: "google-user-1001" }).select("+googleId");
     assert.ok(googleUser);
     assert.equal(googleUser!.emailVerified, true);
-    assert.equal((await getCreditSummary(String(googleUser!._id))).availableCredits, 8);
-    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 1);
+    assert.equal((await getCreditSummary(String(googleUser!._id))).availableCredits, 0);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 0);
     const googleMe = await getJson(base, "/api/auth/me", googleJar);
     assert.equal(googleMe.status, 200);
     assert.equal(googleMe.body.user.id, String(googleUser!._id));
@@ -219,7 +219,7 @@ async function main(): Promise<void> {
       googleJar,
     );
     assert.match(replayedCallback.location ?? "", /oauth_error=oauth_invalid_state/);
-    check("Google code exchange verifies identity and creates one shared Mongo user, session, and bonus");
+    check("Google code exchange verifies identity and creates one shared Mongo user and session with no signup credits");
 
     const googleAgainJar: CookieJar = new Map();
     const googleAgainStart = await getRedirect(base, "/api/auth/google/start", googleAgainJar);
@@ -230,8 +230,8 @@ async function main(): Promise<void> {
       googleAgainJar,
     );
     assert.equal(await User.countDocuments({ googleId: "google-user-1001" }), 1);
-    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 1);
-    check("repeat Google login maps to the same user and does not duplicate signup credits");
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(googleUser!._id), transactionType: "signup_bonus" }), 0);
+    check("repeat Google login maps to the same user without creating signup credits");
 
     const badStateJar: CookieJar = new Map();
     await getRedirect(base, "/api/auth/google/start", badStateJar);
@@ -295,7 +295,7 @@ async function main(): Promise<void> {
     assert.equal(linked.location, "http://localhost:8080/?oauth=google_linked");
     assert.equal(await User.countDocuments({ email: "link@example.com" }), 1);
     assert.equal(await User.countDocuments({ googleId: "google-link-3003" }), 1);
-    assert.equal(await CreditTransaction.countDocuments({ userId: String((await User.findOne({ email: "link@example.com" }))!._id), transactionType: "signup_bonus" }), 1);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String((await User.findOne({ email: "link@example.com" }))!._id), transactionType: "signup_bonus" }), 0);
     check("an authenticated user can explicitly link Google without creating a duplicate account");
 
     const githubJar: CookieJar = new Map();
@@ -312,7 +312,8 @@ async function main(): Promise<void> {
     const githubUser = await User.findOne({ githubId: "2002" }).select("+githubId");
     assert.ok(githubUser);
     assert.equal(githubUser!.emailVerified, true);
-    assert.equal((await getCreditSummary(String(githubUser!._id))).availableCredits, 8);
+    assert.equal((await getCreditSummary(String(githubUser!._id))).availableCredits, 0);
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(githubUser!._id), transactionType: "signup_bonus" }), 0);
     const githubMe = await getJson(base, "/api/auth/me", githubJar);
     assert.equal(githubMe.status, 200);
     assert.equal(githubMe.body.user.id, String(githubUser!._id));
@@ -327,8 +328,8 @@ async function main(): Promise<void> {
       githubAgainJar,
     );
     assert.equal(await User.countDocuments({ githubId: "2002" }), 1);
-    assert.equal(await CreditTransaction.countDocuments({ userId: String(githubUser!._id), transactionType: "signup_bonus" }), 1);
-    check("repeat GitHub login reuses the same identity and signup bonus");
+    assert.equal(await CreditTransaction.countDocuments({ userId: String(githubUser!._id), transactionType: "signup_bonus" }), 0);
+    check("repeat GitHub login reuses the same identity without signup credits");
 
     const githubLinkJar: CookieJar = new Map();
     const githubLinkedAccount = await postJson(base, "/api/auth/register", {
@@ -445,25 +446,25 @@ async function main(): Promise<void> {
     check("password is stored as a bcrypt hash and duplicate email is rejected");
 
     const summary = await getCreditSummary(userId);
-    assert.equal(summary.availableCredits, 8, "welcome credits not granted");
+    assert.equal(summary.availableCredits, 0, "new accounts must not receive signup credits");
     assert.equal(summary.dailyFreeLimit, 3);
     assert.equal(summary.dailyFreeRemaining, 3);
-    check("new account gets exactly 8 welcome credits and 3 daily-free removals");
+    check("new email account gets no signup credits and retains 3 daily-free removals");
 
-    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
+    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 0);
     await ensureUserCredits(userId); // idempotency
-    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
-    assert.equal((await getCreditSummary(userId)).availableCredits, 8);
-    check("ensure_user is idempotent — welcome credits granted exactly once");
+    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 0);
+    assert.equal((await getCreditSummary(userId)).availableCredits, 0);
+    check("ensure_user remains idempotent without granting signup credits");
 
-    // Repeated logins must never re-grant the welcome bonus.
+    // Repeated logins must not create signup credits.
     for (let index = 0; index < 3; index += 1) {
       const repeat = await postJson(base, "/api/auth/login", { email, password }, jar);
       assert.equal(repeat.status, 200);
     }
-    assert.equal((await getCreditSummary(userId)).availableCredits, 8, "repeated logins re-granted credits");
-    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 1);
-    check("repeated logins never re-grant the welcome bonus");
+    assert.equal((await getCreditSummary(userId)).availableCredits, 0, "repeated logins created signup credits");
+    assert.equal(await CreditTransaction.countDocuments({ userId, transactionType: "signup_bonus" }), 0);
+    check("repeated logins never create signup credits");
 
     // An existing member's balance must survive logging in again.
     const legacyEmail = "legacy@example.com";
@@ -476,11 +477,11 @@ async function main(): Promise<void> {
     assert.equal((await getCreditSummary(legacyId)).availableCredits, 42, "existing balance was overwritten");
     assert.equal(
       await CreditTransaction.countDocuments({ userId: legacyId, transactionType: "signup_bonus" }),
-      1,
+      0,
     );
     check("an existing member's balance is preserved across logins");
 
-    // Concurrent logins must still grant the bonus exactly once.
+    // Concurrent logins must not create signup credits.
     const concurrentEmail = "concurrent@example.com";
     await postJson(base, "/api/auth/register", { name: "Concurrent", email: concurrentEmail, password });
     const concurrentUser = await User.findOne({ email: concurrentEmail });
@@ -492,10 +493,10 @@ async function main(): Promise<void> {
     );
     assert.equal(
       await CreditTransaction.countDocuments({ userId: concurrentId, transactionType: "signup_bonus" }),
-      1,
+      0,
     );
-    assert.equal((await getCreditSummary(concurrentId)).availableCredits, 8);
-    check("concurrent logins grant the welcome bonus exactly once");
+    assert.equal((await getCreditSummary(concurrentId)).availableCredits, 0);
+    check("concurrent logins do not create signup credits");
 
     const wrongPassword = await postJson(base, "/api/auth/login", { email, password: "wrong-password" });
     assert.equal(wrongPassword.status, 401);
@@ -517,7 +518,7 @@ async function main(): Promise<void> {
     const me = await getJson(base, "/api/auth/me", jar);
     assert.equal(me.status, 200);
     assert.equal(me.body.user.email, email);
-    assert.equal(me.body.credits.availableCredits, 8);
+    assert.equal(me.body.credits.availableCredits, 0);
     check("GET /api/auth/me returns the session user plus credit summary");
 
     const oldRefresh = jar.get("bgbae_refresh")!;
@@ -624,6 +625,13 @@ async function main(): Promise<void> {
     assert.ok(freeUsage.every((entry) => entry.amount === 0));
     check("free daily removals are recorded once each, at zero credit cost");
 
+    await addCredits({
+      userId: creditId,
+      amount: 1,
+      transactionType: "purchase",
+      referenceId: "phase4_refund_credit",
+      description: "Verification refund fixture",
+    });
     const paid = await beginJob({ userId: creditId, guestKey: null, filename: "4.png", mimeType: "image/png", bytes: 10 });
     assert.ok(paid.ok && paid.source === "credits", "4th removal did not fall back to paid credits");
     check("the 4th removal falls back to paid credits");
@@ -633,7 +641,7 @@ async function main(): Promise<void> {
     check("a second request while a job is in flight is rejected");
 
     assert.equal(await failJob(paid.jobId, "provider error"), true);
-    assert.equal((await getCreditSummary(creditId)).availableCredits, 8);
+    assert.equal((await getCreditSummary(creditId)).availableCredits, 1);
     check("a failed removal refunds the held credit (no permanent deduction)");
 
     assert.equal(
@@ -656,7 +664,7 @@ async function main(): Promise<void> {
       }),
       false,
     );
-    assert.equal((await getCreditSummary(creditId)).availableCredits, 18);
+    assert.equal((await getCreditSummary(creditId)).availableCredits, 11);
     check("add_credits is once-only per reference and updates the balance a single time");
 
     // --------------------------------------------------- guest allowance ---

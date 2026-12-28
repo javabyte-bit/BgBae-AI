@@ -24,7 +24,7 @@ const STEPS = [
     number: "03",
     title: "Download your transparent PNG",
     description:
-      "Inspect with the interactive comparison slider, test preview colors, and download your crisp watermark-free transparent PNG.",
+      "Inspect with the interactive comparison slider, test preview colors, and download your crisp transparent PNG with no watermark.",
     icon: Download,
     accent: "from-[#FB7B52] to-[#FC9E42]",
   },

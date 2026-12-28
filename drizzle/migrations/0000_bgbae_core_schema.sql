@@ -185,21 +185,13 @@ $$;
 
 create or replace function public.ensure_user(_user_id uuid, _email text, _name text, _avatar text)
 returns void language plpgsql security definer set search_path = public as $$
-declare _bonus integer; _created boolean := 0;
 begin
   insert into public.profiles (id, email, full_name, avatar_url)
   values (_user_id, _email, _name, _avatar)
   on conflict (id) do update set email = coalesce(excluded.email, public.profiles.email);
 
-  _bonus := public.setting_value('signup_bonus_credits', 0);
-  insert into public.user_credits (user_id, available_credits) values (_user_id, _bonus)
+  insert into public.user_credits (user_id, available_credits) values (_user_id, 0)
   on conflict (user_id) do nothing;
-  get diagnostics _created = row_count;
-  if _created > 0 and _bonus > 0 then
-    insert into public.credit_transactions (user_id, amount, transaction_type, reference_id, description)
-    values (_user_id, _bonus, 'signup_bonus', _user_id::text, 'Welcome credits')
-    on conflict do nothing;
-  end if;
 end $$;
 
 -- returns a held credit when a job failed or was abandoned
@@ -367,7 +359,7 @@ grant execute on function public.admin_stats() to service_role;
 insert into public.app_settings (key, value, label) values
   ('free_daily_limit', 3, 'Free removals per member, per day'),
   ('guest_daily_limit', 2, 'Free tries per visitor, per day'),
-  ('signup_bonus_credits', 5, 'Bonus credits for new members'),
+  ('signup_bonus_credits', 0, 'Legacy signup credits (new grants disabled)'),
   ('result_retention_hours', 24, 'Hours a finished image stays downloadable');
 
 insert into public.plans (slug, name, description, price, billing_interval, credits_per_period, features, is_highlighted, sort_order) values

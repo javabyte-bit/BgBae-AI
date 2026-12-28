@@ -15,7 +15,7 @@ export function getAuth(): AuthServer {
       hooks: {
         session: {
           create: {
-            // Runs on every sign-in: creates the member's profile and welcome credits once.
+            // Runs on every sign-in: creates the member's profile while preserving existing credit balances.
             before: async ({ user }) => {
               try {
                 const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
