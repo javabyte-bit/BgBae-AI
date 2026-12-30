@@ -1,41 +1,260 @@
-# BgBae-AI
+# 🎨 BgBae AI
 
-Implement exactly the screenshot and nothing else
+### Remove backgrounds. Create possibilities.
 
-This project was built with [Lovable](https://lovable.dev).
+**BgBae AI** is an AI-powered background removal platform designed to make image editing effortless. Upload an image, remove its background, customize the result, and download your creation — all through a clean and intuitive interface.
 
-## Build with Lovable
+<p align="center">
+  <strong>✨ One Upload. One Click. A Whole New Look.</strong>
+</p>
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/409c2b2b-2c86-4030-84bd-c4fbbc3fb6df).
+---
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+## 🌐 Live Project
 
-## Development
+🚀 **Live Website:** [BgBae AI](https://your-deployed-frontend-url.com)
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+💻 **Source Code:** [GitHub Repository](https://github.com/your-username/BgBae-AI)
 
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
+---
+
+## ✨ Features
+
+- 🪄 **AI Background Removal** – Automatically remove image backgrounds.
+- 🖼️ **Image Upload** – Simple and convenient image uploading experience.
+- 🎨 **Custom Backgrounds** – Replace transparent backgrounds with custom colours.
+- ⚡ **Live Image Editing** – Adjust image appearance and positioning with real-time previews.
+- 📐 **Subject Adjustments** – Customize size, position and rotation.
+- 🌈 **Image Enhancements** – Fine-tune brightness, contrast, warmth and shadows.
+- 🔐 **Secure Authentication** – Register and log in using email and password.
+- 🔗 **Social Authentication** – Google and GitHub sign-in support.
+- 💳 **Credit System** – Daily image allowances and usage tracking.
+- 📥 **Image Downloads** – Download your edited creations.
+- 📱 **Responsive Interface** – Designed for a smooth experience across screen sizes.
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | React, Vite, TypeScript |
+| Styling | Tailwind CSS |
+| Backend | Node.js, Express.js, TypeScript |
+| Database | MongoDB Atlas, Mongoose |
+| Authentication | JWT, HTTP-only Cookies, OAuth |
+| Image Processing | Sharp |
+| AI Processing | Background Removal Providers |
+| Deployment | Vercel, Render |
+
+---
+
+## 🏗️ Architecture
+
+BgBae AI follows a client-server architecture.
+
+```text
+                 ┌─────────────────────┐
+                 │      BgBae AI       │
+                 │    React + Vite     │
+                 └──────────┬──────────┘
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │    Express API      │
+                 │   Node.js + TS      │
+                 └──────────┬──────────┘
+                            │
+             ┌──────────────┼──────────────┐
+             │              │              │
+             ▼              ▼              ▼
+       ┌───────────┐  ┌───────────┐  ┌───────────┐
+       │ MongoDB   │  │ AI Image  │  │  Sharp    │
+       │  Atlas    │  │ Processing│  │ Processing│
+       └───────────┘  └───────────┘  └───────────┘
+```
+
+---
+
+## 🔐 Authentication
+
+BgBae AI supports:
+
+- Email and password authentication.
+- Google OAuth authentication.
+- GitHub OAuth authentication.
+- JWT-based session authentication.
+- HTTP-only session cookies.
+
+Social authentication uses the same Express API and MongoDB user system as traditional authentication.
+
+Existing accounts are not automatically linked through email matching. Users must explicitly connect their social accounts.
+
+---
+
+## 🎟️ Free Image Credits
+
+BgBae AI uses a daily usage allowance to manage image processing.
+
+| User Type | Daily Allowance |
+|---|---:|
+| Registered users | 3 image operations |
+| Guest users | 2 image attempts |
+
+- Allowances reset at midnight UTC.
+- Unused daily allowances do not carry over.
+- Existing account balances and transaction history are preserved.
+
+---
+
+## 🚀 Run Locally
+
+### Prerequisites
+
+- Node.js 20+
+- npm
+- MongoDB Atlas account
+- Git
+
+### 1. Clone the repository
+
+```bash
+git clone <your-repository-url>
+cd BgBae-AI
+```
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+Install backend dependencies:
+
+```bash
+cd server
+npm install
+```
+
+### 3. Configure environment variables
+
+Create your frontend and backend environment files using the provided examples.
+
+Configure the required variables, including:
+
+**Backend (`server/.env`)**
+
+```env
+PORT=4000
+MONGODB_URI=your_mongodb_connection_string
+JWT_ACCESS_SECRET=your_secret
+APP_URL=http://localhost:8080
+API_PUBLIC_URL=http://localhost:4000
+```
+
+Configure additional credentials for AI processing, OAuth providers and other integrations as required by your environment.
+
+Never commit `.env` files or expose API secrets.
+
+### 4. Start the application
+
+Start the backend:
+
+```bash
+cd server
 npm run dev
 ```
 
-## Google and GitHub sign-in
+Start the frontend from the project root:
 
-Social sign-in uses the Express API and the same MongoDB users and HTTP-only session cookies as email/password sign-in. Provider credentials belong only in `server/.env` (copy the names and local callback URLs from `server/.env.example`).
+```bash
+npm run dev
+```
 
-Create a Google OAuth client in Google Cloud Console and a GitHub OAuth App. Register these local callback URLs exactly:
+Open the local URL displayed by Vite in your browser.
 
-- Google: `http://localhost:4000/api/auth/google/callback`
-- GitHub: `http://localhost:4000/api/auth/github/callback`
+---
 
-Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` in `server/.env`. `APP_URL` controls where Google and GitHub callbacks return the browser; use `http://localhost:8080` for local development and your deployed frontend URL in production. For production, set each callback URL to the matching HTTPS API URL and register that exact URL with the provider. The defaults are derived from `API_PUBLIC_URL`.
+## 🔑 Google & GitHub OAuth Setup
 
-Existing accounts are never linked by email alone. Sign in to the existing BgBae account first, then use **Connect** in the account menu to explicitly connect Google or GitHub. Google and GitHub sign-in require a provider-confirmed email; GitHub users without a verified email must verify one with GitHub or use the existing email flow.
+To enable social authentication:
 
-## Free image credits
+1. Create a Google OAuth client in Google Cloud Console.
+2. Create a GitHub OAuth App.
+3. Configure the callback URLs.
 
-Signed-in users receive 3 free image operations per day, and guests receive 2 image attempts per day. Daily allowances reset at midnight UTC and unused daily uses do not carry over. New accounts receive no signup credit. Existing account balances and transaction history are preserved.
+**Google callback:**
+
+```text
+http://localhost:4000/api/auth/google/callback
+```
+
+**GitHub callback:**
+
+```text
+http://localhost:4000/api/auth/github/callback
+```
+
+Add the following credentials to `server/.env`:
+
+```env
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+```
+
+For production, configure the corresponding HTTPS callback URLs using your deployed API URL.
+
+---
+
+## ☁️ Deployment
+
+The application uses a split deployment architecture:
+
+| Component | Hosting |
+|---|---|
+| Frontend | Vercel |
+| Backend API | Render |
+| Database | MongoDB Atlas |
+
+Ensure production environment variables and OAuth callback URLs are configured correctly before deployment.
+
+---
+
+## 🔒 Security
+
+Security considerations implemented in the application include:
+
+- HTTP-only authentication cookies.
+- Server-side authentication and authorization.
+- Protected API endpoints.
+- Environment-based secret management.
+- Credit validation for image operations.
+- Explicit social account linking.
+
+---
+
+## 🎯 Project Goals
+
+BgBae AI aims to make professional-looking image editing more accessible by combining AI-powered background removal with practical customization tools.
+
+The project explores full-stack development, API integration, authentication, database management, image processing and cloud deployment.
+
+---
+
+## 👩‍💻 Built With
+
+Created as a full-stack development project using modern web technologies, AI-powered image processing and cloud infrastructure.
+
+**Made with 💗 and a little AI magic.**
+
+---
+
+<p align="center">
+  <strong>BgBae AI — Make Every Background Count.</strong>
+</p>
+
+<p align="center">
+  ⭐ If you find this project interesting, consider giving it a star!
+</p>
